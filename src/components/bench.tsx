@@ -1,0 +1,291 @@
+import { useEffect, useRef, useState } from "react";
+import { Download } from "lucide-react";
+import {
+  matchBinding,
+  translateText,
+  type Binding,
+} from "../../public/extension/braille-core.js";
+
+function publicAsset(path: string): string {
+  return `${import.meta.env.BASE_URL}${path.replace(/^\//, "")}`;
+}
+
+const SAMPLE =
+  "Bonjour vis-à-vis.\n\nCette ligne sert à tester la plage : les accents (café, être, Noël), les guillemets « oui », et le nombre 42. Elle est assez longue pour dépasser vingt cellules — utilisez Précédent et Suivant.";
+
+const SNIPPET = `window.BrailleDisplay.update({
+  text: "Bonjour",
+  cursor: 0,
+  source: "vis-a-vis",
+});
+
+window.addEventListener("braille-display-action", (event) => {
+  const { action, cell, textIndex, key } = event.detail;
+});`;
+
+const BOOT_HASH = encodeURIComponent(
+  JSON.stringify({ text: SAMPLE, cursor: 0, source: "vis-à-vis", authoritative: true }),
+);
+
+const PANEL_SRC = `${publicAsset("extension/sidepanel.html")}#${BOOT_HASH}`;
+const ZIP_HREF = publicAsset("plage-braille.zip");
+
+type ActionDetail = {
+  action: string;
+  cell?: number | null;
+  absoluteCell?: number | null;
+  textIndex?: number | null;
+  key?: string | null;
+  dot?: number | null;
+  offset?: number;
+  cellCount?: number;
+  source?: string;
+  label?: string | null;
+  unicode?: string | null;
+  dots?: number[] | null;
+  edge?: boolean;
+};
+
+type LogItem = { id: number; summary: string };
+
+function summarize(detail: ActionDetail) {
+  const bits = [
+    detail.action,
+    detail.key || "",
+    detail.dot != null ? `point ${detail.dot}` : "",
+    detail.cell != null ? `cellule ${detail.cell + 1}` : "",
+    detail.textIndex != null ? `index ${detail.textIndex}` : "",
+    detail.label ? `«${detail.label}»` : "",
+    detail.dots?.length ? `points ${detail.dots.join("-")}` : "",
+    detail.source || "",
+    detail.edge ? "bord" : "",
+  ].filter(Boolean);
+  return bits.join(" · ");
+}
+
+function payloadOf(text: string, cursor: number, rich: boolean) {
+  const base = { text, cursor, source: "vis-à-vis", authoritative: true as const };
+  if (!rich) return base;
+  const cells = translateText(text);
+  return { ...base, cells, braille: cells.map((cell) => cell.unicode).join("") };
+}
+
+export function Bench() {
+  const [text, setText] = useState(SAMPLE);
+  const [cursor, setCursor] = useState(0);
+  const [rich, setRich] = useState(false);
+  const [frameReady, setFrameReady] = useState(false);
+  const [log, setLog] = useState<LogItem[]>([]);
+  const [lastRaw, setLastRaw] = useState("En attente d’une touche de la plage.");
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const taRef = useRef<HTMLTextAreaElement>(null);
+  const textRef = useRef(SAMPLE);
+  const cursorRef = useRef(0);
+  const seq = useRef(0);
+  const live = useRef<{ keyboard: boolean; bindings: Binding[] }>({ keyboard: false, bindings: [] });
+
+  useEffect(() => {
+    const el = taRef.current;
+    if (!el || document.activeElement !== el) return;
+    if (el.selectionStart !== cursor) el.setSelectionRange(cursor, cursor);
+  }, [text, cursor]);
+
+  useEffect(() => {
+    if (!frameReady) return;
+    const payload = payloadOf(textRef.current, cursorRef.current, rich);
+    frameRef.current?.contentWindow?.postMessage(
+      { source: "plage-host", type: "display-update", payload, origin: "page" },
+      "*",
+    );
+    window.dispatchEvent(new CustomEvent("braille-display-update", { detail: payload }));
+  }, [text, cursor, rich, frameReady]);
+
+  useEffect(() => {
+    function poke() {
+      frameRef.current?.contentWindow?.postMessage({ source: "plage-host", type: "hello" }, "*");
+    }
+    function onMessage(event: MessageEvent) {
+      if (event.source !== frameRef.current?.contentWindow) return;
+      const data = event.data;
+      if (!data || data.source !== "plage-panel") return;
+      if (data.type === "ready" || data.type === "settings") {
+        live.current.keyboard = !!data.settings?.keyboard;
+        live.current.bindings = Array.isArray(data.settings?.bindings) ? data.settings.bindings : [];
+        setFrameReady(true);
+      }
+      if (data.type === "display-action") apply(data.detail as ActionDetail);
+    }
+    function onKey(event: KeyboardEvent) {
+      const target = event.target;
+      if (target instanceof Element && target.closest("[data-plage-ignore]")) return;
+      if (!live.current.keyboard) return;
+      const fake = {
+        key: event.key,
+        shiftKey: event.shiftKey,
+        altKey: event.altKey,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+      };
+      if (event.key === "Escape") {
+        event.preventDefault();
+        live.current.keyboard = false;
+        frameRef.current?.contentWindow?.postMessage({ source: "plage-host", type: "keydown", ...fake }, "*");
+        return;
+      }
+      if (!matchBinding(fake, live.current.bindings)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      frameRef.current?.contentWindow?.postMessage({ source: "plage-host", type: "keydown", ...fake }, "*");
+    }
+    function apply(detail: ActionDetail) {
+      const current = textRef.current;
+      let next = current;
+      let caret = cursorRef.current;
+      if (detail.action === "routing" && detail.textIndex != null && detail.textIndex >= 0) {
+        caret = Math.min(detail.textIndex, current.length);
+      } else if (detail.action === "space") {
+        next = current.slice(0, caret) + " " + current.slice(caret);
+        caret += 1;
+      } else if (detail.action === "backspace") {
+        if (caret > 0) {
+          next = current.slice(0, caret - 1) + current.slice(caret);
+          caret -= 1;
+        }
+      } else if (detail.action === "home") caret = 0;
+      else if (detail.action === "end") caret = next.length;
+
+      textRef.current = next;
+      cursorRef.current = caret;
+      setText(next);
+      setCursor(caret);
+      setLastRaw(JSON.stringify(detail, null, 2));
+      setLog((prev) => [{ id: ++seq.current, summary: summarize(detail) }, ...prev].slice(0, 6));
+      window.dispatchEvent(new CustomEvent("braille-display-action", { detail }));
+
+      if (detail.action === "pan-left" || detail.action === "pan-right" || detail.action === "function") return;
+      window.setTimeout(() => {
+        const el = taRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(cursorRef.current, cursorRef.current);
+      }, 0);
+    }
+    window.addEventListener("message", onMessage);
+    window.addEventListener("keydown", onKey, true);
+    poke();
+    const retry = window.setTimeout(poke, 400);
+    return () => {
+      window.removeEventListener("message", onMessage);
+      window.removeEventListener("keydown", onKey, true);
+      window.clearTimeout(retry);
+    };
+  }, []);
+
+  function commit(next: string, caret: number) {
+    textRef.current = next;
+    cursorRef.current = caret;
+    setText(next);
+    setCursor(caret);
+  }
+
+  return (
+    <main className="studio">
+      <header className="bar">
+        <div>
+          <p className="eyebrow">Extension Chrome · panneau latéral</p>
+          <h1>Plage</h1>
+          <p className="lede">
+            Banc d’essai d’une plage braille. Le cadre de droite est l’interface réelle de l’extension,
+            branchée sur cette page par les événements <code>braille-display-update</code> et{" "}
+            <code>braille-display-action</code>.
+          </p>
+        </div>
+        <a className="btn-amber" href={ZIP_HREF} download>
+          <Download size={18} aria-hidden="true" />
+          Télécharger l’extension
+        </a>
+      </header>
+
+      <div className="workspace">
+        <section className="sheet">
+          <div>
+            <p className="kicker">Page sous test</p>
+            <h2>vis-à-vis</h2>
+          </div>
+          <p className="note">
+            Le texte part vers la plage. Un routage y replace le curseur ; Espace et Effacer modifient la
+            ligne ; Début et Fin déplacent le caret. Les huit boutons sont a s d f j k l ; (points 7 3 2 1
+            4 5 6 8, clavier US ANSI). Activez le mapping clavier dans la plage, puis tapez ici : ces
+            touches deviennent les points. Échap le coupe.
+          </p>
+          <textarea
+            ref={taRef}
+            className="editor"
+            spellCheck={false}
+            aria-label="Texte de la page vis-à-vis"
+            value={text}
+            onChange={(event) => commit(event.target.value, event.target.selectionStart ?? 0)}
+            onSelect={(event) => {
+              const caret = event.currentTarget.selectionStart ?? 0;
+              if (caret !== cursorRef.current) {
+                cursorRef.current = caret;
+                setCursor(caret);
+              }
+            }}
+          />
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={rich}
+              onChange={(event) => setRich(event.target.checked)}
+            />
+            Envoyer les cellules déjà traduites (chemin que vis-à-vis peut utiliser)
+          </label>
+
+          <div className="log" aria-live="polite">
+            <h3>Dernière action</h3>
+            <pre>{lastRaw}</pre>
+            {log.length > 1 ? (
+              <ul>
+                {log.slice(1).map((item) => (
+                  <li key={item.id}>{item.summary}</li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+
+          <details className="fold" data-plage-ignore>
+            <summary>Protocole</summary>
+            <p>
+              Dans la vraie extension, <code>window.BrailleDisplay</code> est injecté dans la page. Ici, les
+              mêmes événements sont émis sur cette fenêtre.
+            </p>
+            <pre>{SNIPPET}</pre>
+          </details>
+
+          <details className="fold" data-plage-ignore>
+            <summary>Installer dans Chrome</summary>
+            <ol>
+              <li>Téléchargez le zip et décompressez-le.</li>
+              <li>Ouvrez chrome://extensions et activez le mode développeur.</li>
+              <li>Chargez le dossier <code>extension</code> (celui qui contient manifest.json).</li>
+              <li>Cliquez l’icône de l’extension pour ouvrir le panneau latéral.</li>
+            </ol>
+            <p>Le détail du protocole, du mapping AZERTY et des hooks vis-à-vis est dans le README du zip.</p>
+          </details>
+        </section>
+
+        <div className="device">
+          <iframe
+            ref={frameRef}
+            title="Panneau latéral de la plage braille"
+            src={PANEL_SRC}
+            onLoad={() => {
+              frameRef.current?.contentWindow?.postMessage({ source: "plage-host", type: "hello" }, "*");
+            }}
+          />
+        </div>
+      </div>
+    </main>
+  );
+}

@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Plage braille</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <span id="led" class="led" title="Mapping clavier"></span>
+        <svg class="mark" viewBox="0 0 18 26" aria-hidden="true">
+          <g fill="currentColor">
+            <circle cx="5" cy="4" r="2.1" />
+            <circle cx="5" cy="10" r="2.1" />
+            <circle cx="5" cy="16" r="2.1" />
+            <circle cx="13" cy="4" r="2.1" />
+            <circle cx="13" cy="10" r="2.1" opacity="0.28" />
+            <circle cx="13" cy="16" r="2.1" opacity="0.28" />
+          </g>
+        </svg>
+        <div>
+          <h1>Plage</h1>
+          <p id="status" aria-live="polite">en attente</p>
+        </div>
+      </div>
+      <p id="kbdFlag" class="kbd-flag" hidden>Clavier actif</p>
+    </header>
+
+    <div class="keys nav" role="toolbar" aria-label="Navigation de la plage">
+      <button type="button" data-action="pan-left" aria-label="Panoramique gauche" title="Panoramique gauche">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 3.2 5.7 8l4.8 4.8" /></svg>
+        <span>Préc.</span>
+      </button>
+      <button type="button" data-action="home">Début</button>
+      <button type="button" data-action="function" data-name="F1">F1</button>
+      <button type="button" data-action="function" data-name="F2">F2</button>
+      <button type="button" data-action="function" data-name="F3">F3</button>
+      <button type="button" data-action="function" data-name="F4">F4</button>
+      <button type="button" data-action="end">Fin</button>
+      <button type="button" data-action="pan-right" aria-label="Panoramique droite" title="Panoramique droite">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.2 10.3 8l-4.8 4.8" /></svg>
+        <span>Suiv.</span>
+      </button>
+    </div>
+
+    <div class="display-wrap" id="displayWrap">
+      <div id="line" class="line" data-render="visavis" role="group" aria-label="Ligne braille"></div>
+    </div>
+
+    <div class="keys dots" role="toolbar" aria-label="Huit boutons principaux, clavier US ANSI">
+      <button type="button" data-action="dot" data-dot="7" data-key="a" aria-label="Point 7, touche a">
+        <span class="dot-key">a</span><span class="dot-num">7</span>
+      </button>
+      <button type="button" data-action="dot" data-dot="3" data-key="s" aria-label="Point 3, touche s">
+        <span class="dot-key">s</span><span class="dot-num">3</span>
+      </button>
+      <button type="button" data-action="dot" data-dot="2" data-key="d" aria-label="Point 2, touche d">
+        <span class="dot-key">d</span><span class="dot-num">2</span>
+      </button>
+      <button type="button" data-action="dot" data-dot="1" data-key="f" aria-label="Point 1, touche f">
+        <span class="dot-key">f</span><span class="dot-num">1</span>
+      </button>
+      <span class="hand-gap" aria-hidden="true"></span>
+      <button type="button" data-action="dot" data-dot="4" data-key="j" aria-label="Point 4, touche j">
+        <span class="dot-key">j</span><span class="dot-num">4</span>
+      </button>
+      <button type="button" data-action="dot" data-dot="5" data-key="k" aria-label="Point 5, touche k">
+        <span class="dot-key">k</span><span class="dot-num">5</span>
+      </button>
+      <button type="button" data-action="dot" data-dot="6" data-key="l" aria-label="Point 6, touche l">
+        <span class="dot-key">l</span><span class="dot-num">6</span>
+      </button>
+      <button type="button" data-action="dot" data-dot="8" data-key=";" aria-label="Point 8, touche point-virgule">
+        <span class="dot-key">;</span><span class="dot-num">8</span>
+      </button>
+    </div>
+
+    <div class="keys lower">
+      <button type="button" data-action="space" class="grow">Espace</button>
+      <button type="button" data-action="backspace">Effacer</button>
+      <button type="button" id="kbdToggle" aria-pressed="false">
+        <span class="led tiny" aria-hidden="true"></span>
+        Mapping clavier
+      </button>
+    </div>
+
+    <div class="slim" data-plage-ignore>
+      <label>Cellules <input id="cellCount" type="number" min="8" max="80" step="1" value="20" /></label>
+      <button type="button" data-preset="20">20</button>
+      <button type="button" data-preset="40">40</button>
+      <label>
+        Rendu
+        <select id="renderMode">
+          <option value="visavis">Vis-à-vis</option>
+          <option value="unicode">Unicode</option>
+          <option value="dots">Points</option>
+        </select>
+      </label>
+      <label>
+        Touches
+        <select id="keymap">
+          <option value="azerty">AZERTY</option>
+          <option value="qwerty">QWERTY</option>
+        </select>
+      </label>
+      <label class="check"><input id="follow" type="checkbox" checked /> Suivre le focus</label>
+    </div>
+
+    <p id="keymapHelp" class="help" hidden></p>
+
+    <details class="local" data-plage-ignore>
+      <summary>Texte local</summary>
+      <textarea id="manual" rows="2" placeholder="Affiche ce texte sans passer par la page."></textarea>
+    </details>
+
+    <script type="module" src="sidepanel.js"></script>
+  </body>
+</html>
