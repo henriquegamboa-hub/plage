@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Download } from "lucide-react";
 import { BRAILLE_TABLES, DEFAULT_BRAILLE_TABLE_ID } from "@/lib/braille";
 import {
+  chordDot,
   dots,
   matchBinding,
   unicodeFromMask,
@@ -45,6 +46,7 @@ type ActionDetail = {
   label?: string | null;
   unicode?: string | null;
   dots?: number[] | null;
+  text?: string | null;
   edge?: boolean;
 };
 
@@ -58,6 +60,7 @@ function summarize(detail: ActionDetail) {
     detail.cell != null ? `cellule ${detail.cell + 1}` : "",
     detail.textIndex != null ? `index ${detail.textIndex}` : "",
     detail.label ? `«${detail.label}»` : "",
+    detail.text ? `texte ${detail.text}` : "",
     detail.dots?.length ? `points ${detail.dots.join("-")}` : "",
     detail.source || "",
     detail.edge ? "bord" : "",
@@ -147,27 +150,52 @@ export function Bench() {
       }
       if (data.type === "display-action") apply(data.detail as ActionDetail);
     }
+    function postKey(type: "keydown" | "keyup", event: KeyboardEvent) {
+      frameRef.current?.contentWindow?.postMessage(
+        {
+          source: "plage-host",
+          type,
+          code: event.code,
+          key: event.key,
+          repeat: event.repeat,
+          shiftKey: event.shiftKey,
+          altKey: event.altKey,
+          ctrlKey: event.ctrlKey,
+          metaKey: event.metaKey,
+        },
+        "*",
+      );
+    }
+    function isChord(event: KeyboardEvent) {
+      return chordDot(event.code) != null && !event.metaKey && !event.ctrlKey && !event.altKey;
+    }
     function onKey(event: KeyboardEvent) {
       const target = event.target;
-      if (target instanceof Element && target.closest("[data-plage-ignore]")) return;
+      const ignored = target instanceof Element && !!target.closest("[data-plage-ignore]");
+      if (!ignored && live.current.keyboard && isChord(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) postKey("keydown", event);
+        return;
+      }
+      if (ignored) return;
       if (!live.current.keyboard) return;
-      const fake = {
-        key: event.key,
-        shiftKey: event.shiftKey,
-        altKey: event.altKey,
-        ctrlKey: event.ctrlKey,
-        metaKey: event.metaKey,
-      };
       if (event.key === "Escape") {
         event.preventDefault();
         live.current.keyboard = false;
-        frameRef.current?.contentWindow?.postMessage({ source: "plage-host", type: "keydown", ...fake }, "*");
+        postKey("keydown", event);
         return;
       }
-      if (!matchBinding(fake, live.current.bindings)) return;
+      if (!matchBinding(event, live.current.bindings)) return;
       event.preventDefault();
       event.stopPropagation();
-      frameRef.current?.contentWindow?.postMessage({ source: "plage-host", type: "keydown", ...fake }, "*");
+      postKey("keydown", event);
+    }
+    function onKeyUp(event: KeyboardEvent) {
+      if (!live.current.keyboard || !isChord(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      postKey("keyup", event);
     }
     function apply(detail: ActionDetail) {
       const current = textRef.current;
@@ -183,6 +211,9 @@ export function Bench() {
           next = current.slice(0, caret - 1) + current.slice(caret);
           caret -= 1;
         }
+      } else if (detail.action === "insert" && detail.text) {
+        next = current.slice(0, caret) + detail.text + current.slice(caret);
+        caret += detail.text.length;
       } else if (detail.action === "home") caret = 0;
       else if (detail.action === "end") caret = next.length;
 
@@ -204,11 +235,13 @@ export function Bench() {
     }
     window.addEventListener("message", onMessage);
     window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keyup", onKeyUp, true);
     poke();
     const retry = window.setTimeout(poke, 400);
     return () => {
       window.removeEventListener("message", onMessage);
       window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("keyup", onKeyUp, true);
       window.clearTimeout(retry);
     };
   }, []);
@@ -245,10 +278,12 @@ export function Bench() {
             <h2>vis-à-vis</h2>
           </div>
           <p className="note">
-            Le texte part vers la plage. Un routage y replace le curseur ; Espace et Effacer modifient la
-            ligne ; Début et Fin déplacent le caret. Les huit boutons sont a s d f j k l ; (points 7 3 2 1
-            4 5 6 8, clavier US ANSI). Activez le mapping clavier dans la plage, puis tapez ici : ces
-            touches deviennent les points. Échap le coupe.
+            Le texte part vers la plage. Un routage y replace le curseur ; Espace, Effacer et un caractère
+            encodé modifient la ligne ; Début et Fin déplacent le caret. Les quatre modes sont ceux de
+            vis-à-vis : le tempo n’apparaît qu’à l’appui, le bouton Encoder qu’en mode interrupteurs. La
+            table choisie s’affiche en dessous, et chaque signe s’insère d’un clic. Activez le mapping
+            clavier, puis tapez ici : a s d f j k l ; (points 7 3 2 1 4 5 6 8, clavier US ANSI) composent
+            l’accord. Échap le coupe.
           </p>
           <textarea
             ref={taRef}

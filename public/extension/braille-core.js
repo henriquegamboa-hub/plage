@@ -33,7 +33,34 @@ export function dotsFromMask(mask) {
 /** Fichier choisi quand aucun réglage n’en nomme un autre. */
 export const DEFAULT_TABLE_ID = "igel.ttb";
 
-/** @typedef {{ id: string, name: string, byChar: Map<string, number[]> }} CompiledTable */
+/**
+ * @typedef {{ char: string, dots: number[] }} Sign
+ * @typedef {{ char: string, dots: number[] }} ChordHit
+ * @typedef {{
+ *   id: string,
+ *   name: string,
+ *   byChar: Map<string, number[]>,
+ *   signs: Sign[],
+ *   resolveChord: (rawDots: number[]) => ChordHit | null,
+ * }} CompiledTable
+ */
+
+/** Codes physiques Perkins, comme vis-à-vis. La touche A est le point 7. */
+export const CHORD_DOTS = {
+  KeyA: 7,
+  KeyS: 3,
+  KeyD: 2,
+  KeyF: 1,
+  KeyJ: 4,
+  KeyK: 5,
+  KeyL: 6,
+  Semicolon: 8,
+};
+
+/** @param {string} code */
+export function chordDot(code) {
+  return Object.prototype.hasOwnProperty.call(CHORD_DOTS, code) ? CHORD_DOTS[code] : null;
+}
 
 /** @type {CompiledTable[]} */
 let catalogs = [];
@@ -46,19 +73,47 @@ let activeId = DEFAULT_TABLE_ID;
  */
 function compileTable(path, read) {
   const parsed = parseTextTable(read(path), path, read);
+  /** @type {Sign[]} */
+  const signs = parsed.entries
+    .filter((entry) => entry.show && entry.dots.length > 0)
+    .map((entry) => ({ dots: entry.dots, char: entry.char }));
+  const signOf = new Map(signs.map((sign) => [sign.char, sign]));
+  /** @type {Map<string, Sign>} */
+  const byKey = new Map();
   /** @type {Map<string, number[]>} */
   const byChar = new Map();
   for (const entry of parsed.entries) {
-    if (!entry.show) continue;
-    if (byChar.has(entry.char)) throw new Error(`Caractère en double : ${entry.char} (${path})`);
-    byChar.set(entry.char, entry.dots);
+    if (entry.show) {
+      if (byChar.has(entry.char)) throw new Error(`Caractère en double : ${entry.char} (${path})`);
+      byChar.set(entry.char, entry.dots);
+    }
+    if (!entry.enter) continue;
+    const sign = signOf.get(entry.char);
+    if (sign) byKey.set(entry.dots.join("-"), sign);
   }
   const apostrophe = byChar.get("'");
   if (apostrophe) {
     if (!byChar.has("’")) byChar.set("’", apostrophe);
     if (!byChar.has("‘")) byChar.set("‘", apostrophe);
   }
-  return { id: path, name: parsed.name, byChar };
+  return {
+    id: path,
+    name: parsed.name,
+    byChar,
+    signs,
+    resolveChord(rawDots) {
+      const unique = [...new Set(rawDots)].filter((dot) => dot >= 1 && dot <= 8).sort((a, b) => a - b);
+      if (unique.length === 0) return null;
+      const found = byKey.get(unique.join("-"));
+      if (!found) return null;
+      return { char: found.char, dots: found.dots };
+    },
+  };
+}
+
+/** @returns {CompiledTable | null} */
+export function activeTable() {
+  return catalogs.find((entry) => entry.id === activeId) || catalogs[0] || null;
 }
 
 /** @param {CompiledTable} table */
@@ -129,7 +184,7 @@ export function setActiveTable(id) {
 }
 
 function activeMap() {
-  const table = catalogs.find((entry) => entry.id === activeId) || catalogs[0];
+  const table = activeTable();
   return table ? table.byChar : new Map();
 }
 
@@ -277,6 +332,8 @@ export const DEFAULT_SETTINGS = {
   keyboard: false,
   keymap: "azerty",
   table: DEFAULT_TABLE_ID,
+  encodeMode: "release",
+  tempo: 0,
   followFocus: true,
   showCursorPins: true,
 };
@@ -284,7 +341,7 @@ export const DEFAULT_SETTINGS = {
 /**
  * Huit boutons principaux, ordre physique d’une machine Perkins
  * sur un clavier US ANSI : `a s d f j k l ;`.
- * Point 7 (a) majuscule, point 8 (;) accents et signes.
+ * Point 7 (a) et point 8 (;) complètent l’accord. Les signes viennent de la table.
  * @type {readonly { key: string, dot: number }[]}
  */
 export const DOT_KEYS = [
@@ -376,5 +433,5 @@ export function helpText(keymapId) {
   const dots = DOT_KEYS.map((entry) => entry.key).join(" ");
   const points = DOT_KEYS.map((entry) => String(entry.dot)).join(" ");
   const routing = routingPlain(keymapId).split("").join(" ");
-  return `Points (US ANSI) : ${dots} → ${points}. Flèches : panoramique. Début / Fin, Espace, Effacement, F1–F4. Routage ${map.label} : ${routing}. Maj : fenêtre suivante. Échap coupe le mapping.`;
+  return `Points (US ANSI) : ${dots} → ${points}. L’accord suit le mode d’écriture. Flèches : panoramique. Début / Fin, Espace, Effacement, F1–F4. Routage ${map.label} : ${routing}. Maj : fenêtre suivante. Échap coupe le mapping.`;
 }

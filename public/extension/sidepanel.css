@@ -138,7 +138,18 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
   min-height: 48px;
   padding: 4px 0;
   line-height: 1.1;
+  touch-action: none;
+  user-select: none;
 }
+.keys.dots button[data-down="1"] {
+  border-color: var(--amber);
+  background: #2a2418;
+}
+.keys.dots button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.keys.dots button:disabled:hover { border-color: var(--line); }
 .keys.dots .dot-key {
   font-family: var(--mono);
   font-size: 14px;
@@ -293,6 +304,89 @@ html[data-keyboard="on"] .keys.dots button { border-color: var(--amber); }
 .slim input[type="number"] { width: 4.2rem; }
 .slim button { min-height: 36px; padding: 0 10px; font-size: 12px; }
 .check input { accent-color: var(--amber); }
+
+.write, .write-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.write label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.write label[hidden] { display: none !important; }
+.write select {
+  width: 100%;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  min-height: 36px;
+  padding: 0 6px;
+}
+#encode {
+  width: 100%;
+  background: var(--amber);
+  color: var(--on-amber);
+  border-color: transparent;
+  font-weight: 700;
+}
+#encode:disabled { opacity: 0.45; cursor: default; }
+#encode:disabled:hover { border-color: transparent; }
+
+.chart h2 {
+  margin: 2px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.chart section { margin-bottom: 10px; }
+.chart h3 {
+  margin: 0 0 4px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 600;
+}
+.chart-grid {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 2px;
+}
+.chart-grid button {
+  min-height: 0;
+  min-width: 0;
+  padding: 3px 0 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  border-radius: 6px;
+}
+.chart-char {
+  font-size: 12px;
+  line-height: 1;
+}
+.mini {
+  width: 12px;
+  height: 18px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: repeat(4, 1fr);
+  gap: 1px;
+}
+.mini i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--pin-off);
+  justify-self: center;
+  align-self: center;
+}
+.mini i.on { background: var(--pin); }
+.chart-gap { min-height: 8px; }
 
 .help {
   margin: 0;

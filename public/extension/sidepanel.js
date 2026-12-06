@@ -5,8 +5,10 @@
 import {
   DEFAULT_SETTINGS,
   DEFAULT_TABLE_ID,
+  activeTable,
   bindingsFor,
   cellsFromPayload,
+  chordDot,
   dotsFromMask,
   helpText,
   hintForCell,
@@ -15,12 +17,22 @@ import {
   matchBinding,
   setActiveTable,
 } from "./braille-core.js";
+import { ENCODE_MODES, PRESS_TEMPOS, createChordInput } from "./chord-input.js";
+import { chartFor } from "./chord-chart.js";
 
 const chromeApi = globalThis.chrome;
 const EXTENSION = Boolean(chromeApi?.runtime?.id);
 
 const $ = (id) => document.getElementById(id);
 const DOT_ORDER = [1, 4, 2, 5, 3, 6, 7, 8];
+const MODE_IDS = new Set(ENCODE_MODES.map((entry) => entry.id));
+const TEMPO_MS = new Set(PRESS_TEMPOS.map((entry) => entry.ms));
+const IDLE_HINT = {
+  release: "Maintenez, puis relâchez.",
+  press: "L’accord s’écrit à l’appui.",
+  "toggle-release": "Relâchez la dernière touche.",
+  "toggle-button": "Puis le bouton Encoder.",
+};
 
 const state = {
   settings: { ...DEFAULT_SETTINGS },
@@ -35,6 +47,79 @@ const state = {
   tabId: null,
   lastDetail: null,
 };
+
+let previewDots = [];
+let liveChar = false;
+let unknownTimer = 0;
+let unknownUntil = 0;
+let chartTableId = "";
+
+const chords = createChordInput({
+  resolve(raw) {
+    const table = activeTable();
+    return table ? table.resolveChord(raw) : null;
+  },
+  onPreview(next) {
+    previewDots = next;
+    renderWriteState();
+  },
+  onProvisional(hit) {
+    if (liveChar && hit) {
+      perform({ action: "backspace" }, "chord");
+      perform({ action: "insert", text: hit.char, dots: hit.dots }, "chord");
+    } else if (liveChar && !hit) {
+      perform({ action: "backspace" }, "chord");
+      liveChar = false;
+    } else if (!liveChar && hit) {
+      perform({ action: "insert", text: hit.char, dots: hit.dots }, "chord");
+      liveChar = true;
+    }
+  },
+  onCommit(hit) {
+    clearUnknown();
+    liveChar = false;
+    perform({ action: "insert", text: hit.char, dots: hit.dots }, "chord");
+  },
+  onUnknown() {
+    showUnknown();
+  },
+  onLock() {
+    liveChar = false;
+  },
+});
+
+function clearUnknown() {
+  unknownUntil = 0;
+  window.clearTimeout(unknownTimer);
+}
+
+function showUnknown() {
+  unknownUntil = Date.now() + 900;
+  window.clearTimeout(unknownTimer);
+  renderWriteState();
+  unknownTimer = window.setTimeout(() => {
+    unknownUntil = 0;
+    renderWriteState();
+  }, 900);
+}
+
+function defaultEncodeMode() {
+  const narrow = window.matchMedia("(max-width: 767px)").matches;
+  const touch = window.matchMedia("(pointer: coarse) and (max-width: 1024px)").matches;
+  return narrow || touch ? "toggle-button" : "release";
+}
+
+function adoptSettings(stored) {
+  const bag = stored && typeof stored === "object" ? stored : null;
+  const hadMode = bag && typeof bag.encodeMode === "string" && MODE_IDS.has(bag.encodeMode);
+  state.settings = { ...DEFAULT_SETTINGS, ...(bag || {}) };
+  if (!hadMode || !MODE_IDS.has(state.settings.encodeMode)) state.settings.encodeMode = defaultEncodeMode();
+  const tempo = Number(state.settings.tempo);
+  state.settings.tempo = TEMPO_MS.has(tempo) ? tempo : 0;
+  clearUnknown();
+  chords.setTempo(state.settings.tempo);
+  chords.setMode(state.settings.encodeMode);
+}
 
 function maxOffset() {
   return Math.max(0, state.cells.length - state.settings.cellCount);
@@ -167,7 +252,8 @@ function buildDetail(partial, source, edge) {
     source,
     label: shown ? labelOf(shown) : null,
     unicode: shown ? shown.unicode : null,
-    dots: shown ? dotsFromMask(shown.mask) : null,
+    dots: Array.isArray(partial.dots) ? partial.dots : shown ? dotsFromMask(shown.mask) : null,
+    text: typeof partial.text === "string" ? partial.text : null,
     edge: !!edge,
   };
 }
@@ -179,6 +265,12 @@ function flash(button) {
 }
 
 function perform(partial, source) {
+  if (
+    source !== "chord" &&
+    (partial.action === "backspace" || partial.action === "space" || partial.action === "insert")
+  ) {
+    liveChar = false;
+  }
   let edge = false;
   if (partial.action === "pan-left" || partial.action === "pan-right") {
     const before = state.offset;
@@ -210,6 +302,7 @@ function perform(partial, source) {
 
 function runBinding(binding, source) {
   if (!binding) return;
+  if (chords.held() && binding.action === "space") return;
   if (binding.action === "routing") {
     if (!Number.isInteger(binding.cell) || binding.cell >= state.settings.cellCount) return;
     perform({ action: "routing", cell: binding.cell }, source);
@@ -227,9 +320,28 @@ function runBinding(binding, source) {
 }
 
 function setKeyboard(on) {
+  if (!on && state.settings.keyboard) chords.cancel();
   state.settings.keyboard = on;
   persist();
   renderChrome();
+}
+
+function takeChord(event, phase, prevent) {
+  if (!state.settings.keyboard) return false;
+  if (event.metaKey || event.ctrlKey || event.altKey) return false;
+  const dot = chordDot(event.code);
+  if (dot == null) return false;
+  if (prevent) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+  if (phase === "down") {
+    if (event.repeat) return true;
+    chords.press(event.code, dot);
+  } else {
+    chords.release(event.code);
+  }
+  return true;
 }
 
 function handleKey(event, prevent) {
@@ -241,6 +353,7 @@ function handleKey(event, prevent) {
     setKeyboard(false);
     return true;
   }
+  if (takeChord(event, "down", prevent)) return true;
   if (!state.settings.keyboard) return false;
   const binding = matchBinding(event, state.bindings);
   if (binding?.action === "dot" && event.repeat) {
@@ -357,9 +470,98 @@ function renderLine() {
   }
 }
 
+function hintText() {
+  if (Date.now() < unknownUntil) return "Accord inconnu.";
+  const mode = chords.mode;
+  if (previewDots.length === 0) return IDLE_HINT[mode] || "";
+  const pending = activeTable()?.resolveChord(previewDots) ?? null;
+  if (!pending) return "Aucun signe.";
+  const toggles = chords.toggleDots();
+  const keyboardChord = mode === "toggle-button" && previewDots.some((dot) => !toggles.includes(dot));
+  if (mode === "toggle-button" && !keyboardChord) return "Encodez.";
+  if (mode === "press") {
+    if (chords.tempo === 0) return "À l’appui.";
+    const label = PRESS_TEMPOS.find((entry) => entry.ms === chords.tempo)?.label ?? "Immédiat";
+    return `Tempo ${label}.`;
+  }
+  return `Relâchez : ${pending.char}`;
+}
+
+function renderWriteState() {
+  const mode = state.settings.encodeMode;
+  const latch = mode === "toggle-button";
+  for (const button of document.querySelectorAll('[data-action="dot"]')) {
+    const dot = Number(button.dataset.dot);
+    const down = previewDots.includes(dot);
+    button.dataset.down = down ? "1" : "0";
+    button.setAttribute("aria-pressed", down ? "true" : "false");
+    button.disabled = !latch;
+  }
+  $("tempoWrap").hidden = mode !== "press";
+  $("tempo").value = String(state.settings.tempo);
+  const encode = $("encode");
+  encode.hidden = !latch;
+  encode.disabled = chords.toggleDots().length === 0;
+  if (MODE_IDS.has(mode)) $("encodeMode").value = mode;
+  $("chordHint").textContent = hintText();
+}
+
+function renderChart() {
+  const table = activeTable();
+  const id = table?.id || "";
+  const root = $("chart");
+  if (id === chartTableId && root.childElementCount > 0) return;
+  chartTableId = id;
+  root.replaceChildren();
+  if (!table) return;
+  const title = document.createElement("h2");
+  title.textContent = `Table ${table.name}`;
+  root.append(title);
+  const signs = new Map(table.signs.map((sign) => [sign.char, sign]));
+  for (const section of chartFor(table.signs)) {
+    const block = document.createElement("section");
+    const heading = document.createElement("h3");
+    heading.textContent = section.label;
+    const grid = document.createElement("div");
+    grid.className = "chart-grid";
+    for (const char of section.rows.flat()) {
+      const sign = char ? signs.get(char) : null;
+      if (!sign) {
+        const gap = document.createElement("span");
+        gap.className = "chart-gap";
+        gap.setAttribute("aria-hidden", "true");
+        grid.append(gap);
+        continue;
+      }
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.chartChar = sign.char;
+      button.title = `Points ${sign.dots.join("-")}`;
+      button.setAttribute("aria-label", `Insérer ${sign.char}`);
+      const mini = document.createElement("span");
+      mini.className = "mini";
+      mini.setAttribute("aria-hidden", "true");
+      for (const dot of DOT_ORDER) {
+        const pip = document.createElement("i");
+        if (sign.dots.includes(dot)) pip.className = "on";
+        mini.append(pip);
+      }
+      const glyph = document.createElement("span");
+      glyph.className = "chart-char";
+      glyph.textContent = sign.char;
+      button.append(mini, glyph);
+      grid.append(button);
+    }
+    block.append(heading, grid);
+    root.append(block);
+  }
+}
+
 function render() {
   renderChrome();
   renderLine();
+  renderWriteState();
+  renderChart();
 }
 
 function persist() {
@@ -375,12 +577,14 @@ function createTransport() {
     return {
       async init() {
         await prepareTables();
+        let stored = null;
         try {
           const raw = localStorage.getItem("plage-settings");
-          if (raw) state.settings = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+          if (raw) stored = JSON.parse(raw);
         } catch {
           /* réglages illisibles : on garde le défaut */
         }
+        adoptSettings(stored);
         activateTableSetting();
         state.bindings = bindingsFor(state.settings.keymap);
         const boot = readBootHash();
@@ -409,7 +613,7 @@ function createTransport() {
     async init() {
       await prepareTables();
       const bag = await chromeApi.storage.local.get("settings");
-      if (bag.settings) state.settings = { ...DEFAULT_SETTINGS, ...bag.settings };
+      adoptSettings(bag.settings);
       activateTableSetting();
       state.bindings = bindingsFor(state.settings.keymap);
       persist();
@@ -430,7 +634,16 @@ function createTransport() {
           if (state.tabId != null && msg.tabId != null && msg.tabId !== state.tabId) return;
           runBinding(msg.binding, "keyboard");
         }
+        if (msg.type === "chord") {
+          if (state.tabId != null && msg.tabId != null && msg.tabId !== state.tabId) return;
+          if (!state.settings.keyboard) return;
+          const dot = chordDot(msg.code);
+          if (dot == null) return;
+          if (msg.phase === "up") chords.release(msg.code);
+          else chords.press(msg.code, dot);
+        }
         if (msg.type === "keyboard-off") {
+          if (state.settings.keyboard) chords.cancel();
           state.settings.keyboard = false;
           renderChrome();
         }
@@ -503,12 +716,27 @@ document.body.addEventListener("click", (event) => {
     return;
   }
   const action = button.dataset.action;
-  if (!action) return;
+  if (!action || action === "dot") return;
+  if (action === "space" && chords.held()) return;
   if (action === "routing") perform({ action, cell: Number(button.dataset.cell) }, "button");
   else if (action === "function") perform({ action, name: button.dataset.name }, "button");
-  else if (action === "dot") perform({ action, dot: Number(button.dataset.dot), name: button.dataset.key }, "button");
   else perform({ action }, "button");
 });
+
+for (const button of document.querySelectorAll('[data-action="dot"]')) {
+  button.addEventListener("pointerdown", (event) => {
+    if (chords.mode !== "toggle-button" || event.button !== 0) return;
+    event.preventDefault();
+    try {
+      button.setPointerCapture(event.pointerId);
+    } catch {
+      /* événement non capturable */
+    }
+    chords.press(`ptr-${event.pointerId}`, Number(button.dataset.dot));
+  });
+  button.addEventListener("pointerup", (event) => chords.release(`ptr-${event.pointerId}`));
+  button.addEventListener("pointercancel", (event) => chords.release(`ptr-${event.pointerId}`));
+}
 
 window.addEventListener(
   "keydown",
@@ -516,6 +744,18 @@ window.addEventListener(
     const target = event.target;
     if (target instanceof Element && target.closest("[data-plage-ignore]")) return;
     handleKey(event, true);
+  },
+  true,
+);
+
+window.addEventListener(
+  "keyup",
+  (event) => {
+    if (!state.settings.keyboard) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (chordDot(event.code) == null) return;
+    event.preventDefault();
+    chords.release(event.code);
   },
   true,
 );
@@ -529,9 +769,8 @@ window.addEventListener("message", (event) => {
     if (document.activeElement === $("manual")) return;
     present(event.data.payload, event.data.origin || "page", false);
   }
-  if (event.data.type === "keydown") {
-    handleKey(event.data, false);
-  }
+  if (event.data.type === "keydown") handleKey(event.data, false);
+  if (event.data.type === "keyup") takeChord(event.data, "up", false);
 });
 
 $("cellCount").addEventListener("change", () => {
@@ -575,6 +814,42 @@ $("table").addEventListener("change", () => {
 $("follow").addEventListener("change", () => {
   state.settings.followFocus = $("follow").checked;
   persist();
+});
+
+$("encodeMode").addEventListener("change", () => {
+  const next = $("encodeMode").value;
+  if (!MODE_IDS.has(next)) return;
+  state.settings.encodeMode = next;
+  clearUnknown();
+  chords.setMode(next);
+  persist();
+  render();
+});
+
+$("tempo").addEventListener("change", () => {
+  const ms = Number($("tempo").value);
+  if (!TEMPO_MS.has(ms)) return;
+  state.settings.tempo = ms;
+  chords.setTempo(ms);
+  persist();
+  renderWriteState();
+});
+
+$("encode").addEventListener("click", () => {
+  chords.encode();
+});
+
+$("chart").addEventListener("mousedown", (event) => {
+  if (event.target.closest("[data-chart-char]")) event.preventDefault();
+});
+
+$("chart").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-chart-char]");
+  if (!button) return;
+  const table = activeTable();
+  const sign = table?.signs.find((item) => item.char === button.dataset.chartChar);
+  if (!sign) return;
+  perform({ action: "insert", text: sign.char, dots: sign.dots }, "chart");
 });
 
 $("manual").addEventListener("input", onManualInput);
