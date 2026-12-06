@@ -92,6 +92,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return;
   }
 
+  if (msg.type === "chord") {
+    const tabId = sender.tab?.id ?? msg.tabId ?? null;
+    chrome.runtime.sendMessage({ type: "chord", phase: msg.phase, code: msg.code, tabId }).catch(() => {});
+    return;
+  }
+
   if (msg.type === "settings") {
     const settings = withBindings(msg.settings);
     chrome.storage.local.set({ settings });

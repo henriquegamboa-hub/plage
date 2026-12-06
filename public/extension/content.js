@@ -12,6 +12,22 @@
 
 const TEXT_INPUTS = new Set(["", "text", "search", "email", "url", "tel", "number"]);
 
+/** Mêmes codes physiques que braille-core.js. Ce script n’est pas un module. */
+const CHORD_CODES = {
+  KeyA: 7,
+  KeyS: 3,
+  KeyD: 2,
+  KeyF: 1,
+  KeyJ: 4,
+  KeyK: 5,
+  KeyL: 6,
+  Semicolon: 8,
+};
+
+function isChordCode(code) {
+  return Object.prototype.hasOwnProperty.call(CHORD_CODES, code);
+}
+
 let settings = {
   keyboard: false,
   followFocus: true,
@@ -129,6 +145,12 @@ window.addEventListener(
       settings = { ...settings, keyboard: false };
       return;
     }
+    if (isChordCode(event.code) && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) extSend({ type: "chord", phase: "down", code: event.code });
+      return;
+    }
     const binding = matchBinding(event, settings.bindings || []);
     if (!binding) return;
     if (binding.action === "dot" && event.repeat) {
@@ -139,6 +161,19 @@ window.addEventListener(
     event.preventDefault();
     event.stopPropagation();
     extSend({ type: "hotkey", binding });
+  },
+  true,
+);
+
+window.addEventListener(
+  "keyup",
+  (event) => {
+    if (!settings.keyboard) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (!isChordCode(event.code)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    extSend({ type: "chord", phase: "up", code: event.code });
   },
   true,
 );

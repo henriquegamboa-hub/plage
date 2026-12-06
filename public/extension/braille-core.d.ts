@@ -35,12 +35,26 @@ export interface KeyLike {
   metaKey?: boolean;
 }
 
+export interface Sign {
+  char: string;
+  dots: number[];
+}
+
+export interface CompiledTable {
+  id: string;
+  name: string;
+  signs: Sign[];
+  resolveChord: (rawDots: number[]) => Sign | null;
+}
+
 export interface DefaultSettings {
   cellCount: number;
   renderMode: string;
   keyboard: boolean;
   keymap: string;
   table: string;
+  encodeMode: string;
+  tempo: number;
   followFocus: boolean;
   showCursorPins: boolean;
 }
@@ -51,6 +65,10 @@ export function loadTables(): Promise<void>;
 export function installTableSources(pairs: Iterable<[string, string]>): void;
 export function listTables(): { id: string; name: string; label: string }[];
 export function setActiveTable(id: string): boolean;
+export function activeTable(): CompiledTable | null;
+
+export const CHORD_DOTS: Readonly<Record<string, number>>;
+export function chordDot(code: string | undefined): number | null;
 
 export function dots(...ns: number[]): number;
 export function unicodeFromMask(mask: number): string;

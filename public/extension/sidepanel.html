@@ -49,32 +49,58 @@
       <div id="line" class="line" data-render="visavis" role="group" aria-label="Ligne braille"></div>
     </div>
 
+    <div class="write" data-plage-ignore>
+      <label>
+        Mode
+        <select id="encodeMode" aria-label="Mode d’écriture">
+          <option value="release">Encodage quand on relâche les touches</option>
+          <option value="press">Encodage quand on appuie les touches</option>
+          <option value="toggle-release">Interrupteurs, encodage au dernier relâchement</option>
+          <option value="toggle-button">Interrupteurs, encodage au bouton</option>
+        </select>
+      </label>
+      <label id="tempoWrap" hidden>
+        Tempo d’appui
+        <select id="tempo" aria-label="Tempo d’appui">
+          <option value="0">Immédiat</option>
+          <option value="100">1/10 s</option>
+          <option value="500">1/2 s</option>
+          <option value="1000">1 s</option>
+        </select>
+      </label>
+    </div>
+
     <div class="keys dots" role="toolbar" aria-label="Huit boutons principaux, clavier US ANSI">
-      <button type="button" data-action="dot" data-dot="7" data-key="a" aria-label="Point 7, touche a">
+      <button type="button" data-action="dot" disabled data-dot="7" data-key="a" aria-label="Point 7, touche a">
         <span class="dot-key">a</span><span class="dot-num">7</span>
       </button>
-      <button type="button" data-action="dot" data-dot="3" data-key="s" aria-label="Point 3, touche s">
+      <button type="button" data-action="dot" disabled data-dot="3" data-key="s" aria-label="Point 3, touche s">
         <span class="dot-key">s</span><span class="dot-num">3</span>
       </button>
-      <button type="button" data-action="dot" data-dot="2" data-key="d" aria-label="Point 2, touche d">
+      <button type="button" data-action="dot" disabled data-dot="2" data-key="d" aria-label="Point 2, touche d">
         <span class="dot-key">d</span><span class="dot-num">2</span>
       </button>
-      <button type="button" data-action="dot" data-dot="1" data-key="f" aria-label="Point 1, touche f">
+      <button type="button" data-action="dot" disabled data-dot="1" data-key="f" aria-label="Point 1, touche f">
         <span class="dot-key">f</span><span class="dot-num">1</span>
       </button>
       <span class="hand-gap" aria-hidden="true"></span>
-      <button type="button" data-action="dot" data-dot="4" data-key="j" aria-label="Point 4, touche j">
+      <button type="button" data-action="dot" disabled data-dot="4" data-key="j" aria-label="Point 4, touche j">
         <span class="dot-key">j</span><span class="dot-num">4</span>
       </button>
-      <button type="button" data-action="dot" data-dot="5" data-key="k" aria-label="Point 5, touche k">
+      <button type="button" data-action="dot" disabled data-dot="5" data-key="k" aria-label="Point 5, touche k">
         <span class="dot-key">k</span><span class="dot-num">5</span>
       </button>
-      <button type="button" data-action="dot" data-dot="6" data-key="l" aria-label="Point 6, touche l">
+      <button type="button" data-action="dot" disabled data-dot="6" data-key="l" aria-label="Point 6, touche l">
         <span class="dot-key">l</span><span class="dot-num">6</span>
       </button>
-      <button type="button" data-action="dot" data-dot="8" data-key=";" aria-label="Point 8, touche point-virgule">
+      <button type="button" data-action="dot" disabled data-dot="8" data-key=";" aria-label="Point 8, touche point-virgule">
         <span class="dot-key">;</span><span class="dot-num">8</span>
       </button>
+    </div>
+
+    <div class="write-foot" data-plage-ignore>
+      <button id="encode" type="button" hidden>Encoder</button>
+      <p id="chordHint" class="help" role="status"></p>
     </div>
 
     <div class="keys lower">
@@ -113,6 +139,8 @@
     </div>
 
     <p id="keymapHelp" class="help" hidden></p>
+
+    <section id="chart" class="chart" aria-label="Table d’accords"></section>
 
     <details class="local" data-plage-ignore>
       <summary>Texte local</summary>

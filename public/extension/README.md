@@ -18,7 +18,10 @@ Le script de contenu est injecté sur toutes les pages `http` et `https`. Les pa
 
 - **Préc. / Suiv.** décalent la fenêtre d’une longueur de plage (pan left / pan right).
 - **Début / Fin** amènent la fenêtre au début ou à la fin du texte, et envoient l’action correspondante à la page.
-- Les **huit boutons principaux** (sous la ligne) sont les points Perkins. De gauche à droite, clavier **US ANSI** : `a s d f j k l ;` → points **7 3 2 1 4 5 6 8**. Un appui envoie l’action `dot` (champ `dot`), sans modifier le texte local.
+- **Mode** : les quatre modes de vis-à-vis. **Tempo d’appui** n’apparaît qu’en « encodage quand on appuie » (immédiat, 1/10 s, 1/2 s, 1 s). Le relâchement groupe les touches écartées de moins de 100 ms, sans réglage.
+- Les **huit boutons** à l’écran ne s’utilisent qu’en mode **interrupteurs au bouton**. Un appui allume ou éteint le point ; **Encoder** écrit le caractère de la table (`insert`, champs `text` et `dots`).
+- Avec le **mapping clavier**, les codes physiques `KeyA` `KeyS` `KeyD` `KeyF` `KeyJ` `KeyK` `KeyL` `Semicolon` (`a s d f j k l ;` sur un clavier US ANSI) composent l’accord selon le mode, au lieu d’envoyer `dot`.
+- La **table** choisie est affichée sous les réglages (lettres, accents, chiffres, signes, et les majuscules présentes). Chaque signe est un bouton : un clic insère le caractère.
 - La rangée de **boutons de routage** (un sous chaque cellule, ici au-dessus des points) place le curseur.
 - **F1–F4**, **Espace** et **Effacer** envoient une action, sans effet local autre que le retour visuel.
 - **Cellules** : 8 à 80, raccourcis 20 et 40. Défaut : 20.
@@ -30,7 +33,7 @@ Le script de contenu est injecté sur toutes les pages `http` et `https`. Les pa
 
 ### Huit boutons (US ANSI)
 
-Ces touches sont fixes : ce sont les caractères produits par la rangée d’appui d’un clavier US ANSI, pas un préréglage AZERTY.
+Ces touches sont fixes : ce sont les codes physiques d’un clavier US ANSI (`KeyA` … `Semicolon`), pas les caractères produits par une disposition AZERTY. Le préréglage AZERTY ou QWERTY ne change que les lettres de routage.
 
 | Touche | Point |
 | --- | --- |
@@ -117,15 +120,16 @@ window.addEventListener("braille-display-action", (event) => {
 
 | Champ | Rôle |
 | --- | --- |
-| `action` | `dot`, `pan-left`, `pan-right`, `home`, `end`, `routing`, `space`, `backspace`, `function` |
+| `action` | `insert`, `dot`, `pan-left`, `pan-right`, `home`, `end`, `routing`, `space`, `backspace`, `function` |
 | `cell` | Index dans la fenêtre visible (0 = cellule de gauche), ou `null` |
 | `absoluteCell` | Index dans toute la ligne transcrite |
 | `textIndex` | Index UTF-16 dans `text`, ou `null` (cellule vide en fin de ligne) |
 | `key` | `"a"` … `";"` pour un point, `"F1"` … `"F4"` pour une fonction, sinon `null` |
 | `dot` | Point 1–8 pour l’action `dot`, sinon `null` |
+| `text` | Caractère inséré par `insert`, sinon `null` |
 | `offset`, `cellCount` | Fenêtre après l’action |
-| `source` | `"button"` ou `"keyboard"` |
-| `label`, `unicode`, `dots` | Cellule concernée (`dots` : `[1, 2, 5]`) |
+| `source` | `"button"`, `"keyboard"`, `"chord"` ou `"chart"` |
+| `label`, `unicode`, `dots` | Cellule concernée, ou points de l’accord pour `insert` (`dots` : `[1, 2]`) |
 | `edge` | `true` si le panoramique n’a pas pu avancer |
 
 Le panoramique est appliqué par la plage (elle découpe la ligne). L’événement est quand même émis, pour qu’une application qui gère elle-même sa fenêtre puisse réagir. Un `braille-display-update` suivant remplace le tampon.
@@ -181,15 +185,19 @@ Le curseur allume les points 7 et 8 (style NVDA) en plus d’un fond. `showCurso
 | `manifest.json` | Manifest V3, side panel, scripts de contenu |
 | `background.js` | Service worker, relais, mémoire de la dernière ligne par onglet |
 | `sidepanel.html` / `.css` / `.js` | La plage |
-| `braille-core.js` | Transcription, raccourcis, normalisation du protocole |
+| `braille-core.js` | Transcription, tables, raccourcis, normalisation du protocole |
+| `chord-input.js` | Quatre modes d’écriture |
+| `chord-chart.js` | Grille cliquable de la table choisie |
+| `text-table.js` | Lecture des fichiers `.ttb` |
+| `tables/` | `igel.ttb`, `ffg.ttb`, et `index.json` |
 | `page-bridge.js` | Monde de la page : `BrailleDisplay` et les événements |
-| `content.js` | Focus, mapping clavier, passage des messages |
+| `content.js` | Focus, mapping clavier, accords, passage des messages |
 | `icons/` | Icône de la barre d’outils |
 
 ## Permissions
 
 - `sidePanel` — afficher le panneau.
-- `storage` — mémoriser cellules, rendu, mapping, suivi du focus.
+- `storage` — mémoriser cellules, table, mode d’écriture, rendu, mapping, suivi du focus.
 - hôte `<all_urls>` — lire le champ focalisé et renvoyer les actions à la page.
 
 Aucun télémétrie, aucun réseau.
