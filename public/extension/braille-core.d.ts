@@ -40,9 +40,17 @@ export interface DefaultSettings {
   renderMode: string;
   keyboard: boolean;
   keymap: string;
+  table: string;
   followFocus: boolean;
   showCursorPins: boolean;
 }
+
+export const DEFAULT_TABLE_ID: string;
+
+export function loadTables(): Promise<void>;
+export function installTableSources(pairs: Iterable<[string, string]>): void;
+export function listTables(): { id: string; name: string; label: string }[];
+export function setActiveTable(id: string): boolean;
 
 export function dots(...ns: number[]): number;
 export function unicodeFromMask(mask: number): string;

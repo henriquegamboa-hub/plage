@@ -4,12 +4,16 @@
  */
 import {
   DEFAULT_SETTINGS,
+  DEFAULT_TABLE_ID,
   bindingsFor,
   cellsFromPayload,
   dotsFromMask,
   helpText,
   hintForCell,
+  listTables,
+  loadTables,
   matchBinding,
+  setActiveTable,
 } from "./braille-core.js";
 
 const chromeApi = globalThis.chrome;
@@ -29,6 +33,7 @@ const state = {
   origin: "vide",
   sourceLabel: "",
   tabId: null,
+  lastDetail: null,
 };
 
 function maxOffset() {
@@ -84,6 +89,48 @@ function statusText() {
           : state.origin;
   const cur = state.cursor == null ? "" : ` · curseur ${state.cursor}`;
   return `${who} · ${from}–${to} / ${total}${cur}`;
+}
+
+function present(detail, origin, reveal) {
+  state.lastDetail = detail && typeof detail === "object" ? detail : null;
+  applyNormalized(cellsFromPayload(detail), origin, reveal);
+}
+
+function retranslate() {
+  const detail = state.lastDetail;
+  if (!detail || typeof detail.text !== "string") return;
+  const next = { ...detail };
+  delete next.cells;
+  delete next.braille;
+  delete next.labels;
+  delete next.textIndexes;
+  applyNormalized(cellsFromPayload(next), state.origin, false);
+}
+
+function fillTableSelect() {
+  const select = $("table");
+  select.replaceChildren();
+  for (const table of listTables()) {
+    const option = document.createElement("option");
+    option.value = table.id;
+    option.textContent = table.label;
+    select.append(option);
+  }
+}
+
+function activateTableSetting() {
+  if (setActiveTable(state.settings.table)) return;
+  const fallback = listTables().some((table) => table.id === DEFAULT_TABLE_ID)
+    ? DEFAULT_TABLE_ID
+    : listTables()[0]?.id;
+  if (!fallback) return;
+  state.settings.table = fallback;
+  setActiveTable(fallback);
+}
+
+async function prepareTables() {
+  await loadTables();
+  fillTableSelect();
 }
 
 function applyNormalized(norm, origin, reveal) {
@@ -225,6 +272,9 @@ function renderChrome() {
   $("cellCount").value = String(state.settings.cellCount);
   $("renderMode").value = state.settings.renderMode;
   $("keymap").value = state.settings.keymap;
+  if ([...$("table").options].some((option) => option.value === state.settings.table)) {
+    $("table").value = state.settings.table;
+  }
   $("follow").checked = !!state.settings.followFocus;
   $("status").textContent = statusText();
   $("line").dataset.render = state.settings.renderMode;
@@ -324,15 +374,17 @@ function createTransport() {
   if (!EXTENSION) {
     return {
       async init() {
+        await prepareTables();
         try {
           const raw = localStorage.getItem("plage-settings");
           if (raw) state.settings = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
         } catch {
           /* réglages illisibles : on garde le défaut */
         }
+        activateTableSetting();
         state.bindings = bindingsFor(state.settings.keymap);
         const boot = readBootHash();
-        if (boot) applyNormalized(cellsFromPayload(boot), "page", true);
+        if (boot) present(boot, "page", true);
         const announce = () => {
           parent.postMessage(
             { source: "plage-panel", type: "ready", settings: publicSettings() },
@@ -355,22 +407,24 @@ function createTransport() {
 
   return {
     async init() {
+      await prepareTables();
       const bag = await chromeApi.storage.local.get("settings");
       if (bag.settings) state.settings = { ...DEFAULT_SETTINGS, ...bag.settings };
+      activateTableSetting();
       state.bindings = bindingsFor(state.settings.keymap);
       persist();
       const [tab] = await chromeApi.tabs.query({ active: true, currentWindow: true });
       state.tabId = tab?.id ?? null;
       if (state.tabId != null) {
         const row = await chromeApi.runtime.sendMessage({ type: "get-last", tabId: state.tabId }).catch(() => null);
-        if (row?.payload) applyNormalized(cellsFromPayload(row.payload), row.origin || "page", true);
+        if (row?.payload) present(row.payload, row.origin || "page", true);
       }
       chromeApi.runtime.onMessage.addListener((msg) => {
         if (!msg || typeof msg !== "object") return;
         if (msg.type === "display-update") {
           if (state.tabId != null && msg.tabId != null && msg.tabId !== state.tabId) return;
           if (document.activeElement === $("manual")) return;
-          applyNormalized(cellsFromPayload(msg.payload), msg.origin || "page", false);
+          present(msg.payload, msg.origin || "page", false);
         }
         if (msg.type === "hotkey") {
           if (state.tabId != null && msg.tabId != null && msg.tabId !== state.tabId) return;
@@ -384,7 +438,7 @@ function createTransport() {
       chromeApi.tabs.onActivated.addListener(async ({ tabId }) => {
         state.tabId = tabId;
         const row = await chromeApi.runtime.sendMessage({ type: "get-last", tabId }).catch(() => null);
-        if (row?.payload) applyNormalized(cellsFromPayload(row.payload), row.origin || "page", true);
+        if (row?.payload) present(row.payload, row.origin || "page", true);
         else {
           state.cells = [];
           state.text = "";
@@ -393,6 +447,7 @@ function createTransport() {
           state.offset = 0;
           state.origin = "vide";
           state.sourceLabel = "";
+          state.lastDetail = null;
           render();
         }
       });
@@ -429,12 +484,15 @@ function publicSettings() {
 
 function onManualInput() {
   const manual = $("manual");
-  const norm = cellsFromPayload({
-    text: manual.value,
-    cursor: manual.selectionStart || 0,
-    source: "manuel",
-  });
-  applyNormalized(norm, "manuel", false);
+  present(
+    {
+      text: manual.value,
+      cursor: manual.selectionStart || 0,
+      source: "manuel",
+    },
+    "manuel",
+    false,
+  );
 }
 
 document.body.addEventListener("click", (event) => {
@@ -469,7 +527,7 @@ window.addEventListener("message", (event) => {
   }
   if (event.data.type === "display-update") {
     if (document.activeElement === $("manual")) return;
-    applyNormalized(cellsFromPayload(event.data.payload), event.data.origin || "page", false);
+    present(event.data.payload, event.data.origin || "page", false);
   }
   if (event.data.type === "keydown") {
     handleKey(event.data, false);
@@ -502,6 +560,14 @@ $("renderMode").addEventListener("change", () => {
 
 $("keymap").addEventListener("change", () => {
   state.settings.keymap = $("keymap").value;
+  persist();
+  render();
+});
+
+$("table").addEventListener("change", () => {
+  if (!setActiveTable($("table").value)) return;
+  state.settings.table = $("table").value;
+  retranslate();
   persist();
   render();
 });

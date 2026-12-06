@@ -2,7 +2,7 @@
 
 Extension Chrome (Manifest V3) : un **panneau latéral** qui simule une plage braille, pour tester une application web — en particulier **vis-à-vis** — sans matériel.
 
-La ligne affiche les cellules en braille français intégral (grade 1, sans abréviations), avec le caractère imprimé en regard (mode vis-à-vis). Rien n’est envoyé à un serveur : le texte du champ focalisé reste dans le navigateur.
+La ligne affiche les cellules de la table d’accords choisie (Igel par défaut), avec le caractère imprimé en regard (mode vis-à-vis). Rien n’est envoyé à un serveur : le texte du champ focalisé reste dans le navigateur.
 
 ## Installation
 
@@ -22,6 +22,7 @@ Le script de contenu est injecté sur toutes les pages `http` et `https`. Les pa
 - La rangée de **boutons de routage** (un sous chaque cellule, ici au-dessus des points) place le curseur.
 - **F1–F4**, **Espace** et **Effacer** envoient une action, sans effet local autre que le retour visuel.
 - **Cellules** : 8 à 80, raccourcis 20 et 40. Défaut : 20.
+- **Table** : `igel.ttb` au démarrage, `ffg.ttb` à côté. Ce sont les fichiers du dossier `tables/`, les mêmes qu’à la racine du dépôt. Un caractère de la table occupe une cellule.
 - **Rendu** : Vis-à-vis (points + caractère), Unicode (U+2800–U+28FF), ou Points seuls.
 - **Suivre le focus** : si la page n’envoie pas de mise à jour, la plage affiche le champ focalisé, le contenu éditable, ou la sélection.
 - **Texte local** : injecte une ligne sans passer par la page (pratique hors vis-à-vis).
@@ -89,7 +90,7 @@ Champs utiles de `detail` :
 
 | Champ | Rôle |
 | --- | --- |
-| `text` | Texte imprimé. La plage le transcrit (grade 1 français) si `cells` et `braille` sont absents. |
+| `text` | Texte imprimé. La plage le transcrit avec la table choisie si `cells` et `braille` sont absents. |
 | `braille` | Chaîne Unicode U+2800–U+28FF déjà traduite. Prioritaire sur `text`. |
 | `labels` | Tableau de libellés, une entrée par cellule de `braille`. |
 | `cells` | Tableau riche, prioritaire sur tout le reste. Voir plus bas. |
@@ -98,7 +99,7 @@ Champs utiles de `detail` :
 | `source` | Nom affiché, par ex. `"vis-a-vis"`. |
 | `authoritative` | `true` par défaut. Suspend le suivi du focus. Mettre `false` pour laisser le focus continuer à alimenter la ligne. |
 
-Une majuscule occupe deux cellules (`⠠` + la lettre, libellés `maj` et la lettre). Un nombre commence par `⠼` (libellé `num`), puis a–j. `textIndex` désigne toujours le caractère d’origine, y compris sur le préfixe.
+Sans `cells` ni `braille`, chaque caractère devient une cellule selon la table choisie. L’espace et le saut de ligne restent des cellules vides. `textIndex` est l’index UTF-16 du caractère.
 
 ### La plage envoie une action
 

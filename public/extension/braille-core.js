@@ -1,13 +1,12 @@
 /**
- * Cœur partagé : braille français intégral (grade 1, sans abréviations),
- * découpage en cellules, raccourcis clavier.
+ * Cœur partagé : tables d’accords BRLTTY, découpage en cellules, raccourcis clavier.
  *
- * Les préfixes occupent une cellule :
- *   - majuscule : ⠠ (point 6) avant la lettre
- *   - nombre    : ⠼ (points 3-4-5-6) avant la série de chiffres (a–j)
+ * Sans cellules fournies par la page, un caractère de la table active devient
+ * une cellule. Igel est la table de départ. Espace et saut de ligne restent vides.
  *
  * Les index (`textIndex`) sont des unités UTF-16, comme `selectionStart`.
  */
+import { parseTextTable } from "./text-table.js";
 
 const D = [0, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80];
 
@@ -31,76 +30,108 @@ export function dotsFromMask(mask) {
   return list;
 }
 
-const CAP = dots(6);
-const NUM = dots(3, 4, 5, 6);
+/** Fichier choisi quand aucun réglage n’en nomme un autre. */
+export const DEFAULT_TABLE_ID = "igel.ttb";
 
-/** Lettres, accents français, et les dix chiffres (a = 1 … j = 0). */
-const LETTERS = {
-  a: dots(1),
-  b: dots(1, 2),
-  c: dots(1, 4),
-  d: dots(1, 4, 5),
-  e: dots(1, 5),
-  f: dots(1, 2, 4),
-  g: dots(1, 2, 4, 5),
-  h: dots(1, 2, 5),
-  i: dots(2, 4),
-  j: dots(2, 4, 5),
-  k: dots(1, 3),
-  l: dots(1, 2, 3),
-  m: dots(1, 3, 4),
-  n: dots(1, 3, 4, 5),
-  o: dots(1, 3, 5),
-  p: dots(1, 2, 3, 4),
-  q: dots(1, 2, 3, 4, 5),
-  r: dots(1, 2, 3, 5),
-  s: dots(2, 3, 4),
-  t: dots(2, 3, 4, 5),
-  u: dots(1, 3, 6),
-  v: dots(1, 2, 3, 6),
-  w: dots(2, 4, 5, 6),
-  x: dots(1, 3, 4, 6),
-  y: dots(1, 3, 4, 5, 6),
-  z: dots(1, 3, 5, 6),
-  ç: dots(1, 2, 3, 4, 6),
-  é: dots(1, 2, 3, 4, 5, 6),
-  à: dots(1, 2, 3, 5, 6),
-  è: dots(2, 3, 4, 6),
-  ù: dots(2, 3, 4, 5, 6),
-  â: dots(1, 6),
-  ê: dots(1, 2, 6),
-  î: dots(1, 4, 6),
-  ô: dots(1, 4, 5, 6),
-  û: dots(1, 5, 6),
-  ë: dots(1, 2, 4, 6),
-  ï: dots(1, 2, 4, 5, 6),
-  ü: dots(1, 2, 5, 6),
-  œ: dots(2, 4, 6),
-};
+/** @typedef {{ id: string, name: string, byChar: Map<string, number[]> }} CompiledTable */
 
-/** Ponctuation du braille français littéraire (grade 1). */
-const PUNCT = {
-  ",": dots(2),
-  ";": dots(2, 3),
-  ":": dots(2, 5),
-  ".": dots(2, 5, 6),
-  "?": dots(2, 6),
-  "!": dots(2, 3, 5),
-  "'": dots(3),
-  "’": dots(3),
-  "‘": dots(3),
-  "-": dots(3, 6),
-  "–": dots(3, 6),
-  "—": dots(3, 6),
-  "«": dots(2, 3, 6),
-  "“": dots(2, 3, 6),
-  '"': dots(2, 3, 6),
-  "(": dots(2, 3, 6),
-  "»": dots(3, 5, 6),
-  "”": dots(3, 5, 6),
-  ")": dots(3, 5, 6),
-  "/": dots(3, 4),
-};
+/** @type {CompiledTable[]} */
+let catalogs = [];
+let activeId = DEFAULT_TABLE_ID;
+
+/**
+ * @param {string} path
+ * @param {(path: string) => string} read
+ * @returns {CompiledTable}
+ */
+function compileTable(path, read) {
+  const parsed = parseTextTable(read(path), path, read);
+  /** @type {Map<string, number[]>} */
+  const byChar = new Map();
+  for (const entry of parsed.entries) {
+    if (!entry.show) continue;
+    if (byChar.has(entry.char)) throw new Error(`Caractère en double : ${entry.char} (${path})`);
+    byChar.set(entry.char, entry.dots);
+  }
+  const apostrophe = byChar.get("'");
+  if (apostrophe) {
+    if (!byChar.has("’")) byChar.set("’", apostrophe);
+    if (!byChar.has("‘")) byChar.set("‘", apostrophe);
+  }
+  return { id: path, name: parsed.name, byChar };
+}
+
+/** @param {CompiledTable} table */
+function isIgelFile(table) {
+  return table.id.split("/").pop()?.toLowerCase() === "igel.ttb";
+}
+
+/**
+ * @param {Iterable<[string, string]>} pairs
+ */
+export function installTableSources(pairs) {
+  const sources = new Map(pairs);
+  const read = (path) => {
+    const source = sources.get(path);
+    if (source === undefined) throw new Error(`Table introuvable : tables/${path}`);
+    return source;
+  };
+  const selectable = [...sources.keys()].filter((path) => path.toLowerCase().endsWith(".ttb"));
+  if (selectable.length === 0) throw new Error("Aucune table .ttb dans tables/");
+  const compiled = selectable.map((path) => compileTable(path, read));
+  const igel = compiled.find(isIgelFile) ?? compiled.find((table) => table.name.toLowerCase() === "igel");
+  const defaultId = (igel ?? compiled[0]).id;
+  compiled.sort((a, b) => {
+    if (a.id === defaultId) return -1;
+    if (b.id === defaultId) return 1;
+    return a.name.localeCompare(b.name, "fr") || a.id.localeCompare(b.id, "fr");
+  });
+  catalogs = compiled;
+  if (!compiled.some((table) => table.id === activeId)) activeId = defaultId;
+}
+
+/** Charge `tables/index.json`, puis chaque fichier qu’il nomme. */
+export async function loadTables() {
+  const indexUrl = new URL("./tables/index.json", import.meta.url);
+  const indexRes = await fetch(indexUrl);
+  if (!indexRes.ok) throw new Error("Liste des tables introuvable");
+  const names = await indexRes.json();
+  if (!Array.isArray(names) || names.some((name) => typeof name !== "string")) {
+    throw new Error("Liste des tables illisible");
+  }
+  /** @type {[string, string][]} */
+  const pairs = [];
+  for (const path of names) {
+    const res = await fetch(new URL(`./tables/${encodeURIComponent(path)}`, import.meta.url));
+    if (!res.ok) throw new Error(`Table introuvable : tables/${path}`);
+    pairs.push([path, await res.text()]);
+  }
+  installTableSources(pairs);
+}
+
+/** @returns {{ id: string, name: string, label: string }[]} */
+export function listTables() {
+  /** @type {Map<string, number>} */
+  const counts = new Map();
+  for (const table of catalogs) counts.set(table.name, (counts.get(table.name) || 0) + 1);
+  return catalogs.map((table) => ({
+    id: table.id,
+    name: table.name,
+    label: (counts.get(table.name) || 0) > 1 ? `${table.name} (${table.id})` : table.name,
+  }));
+}
+
+/** @param {string} id */
+export function setActiveTable(id) {
+  if (!catalogs.some((table) => table.id === id)) return false;
+  activeId = id;
+  return true;
+}
+
+function activeMap() {
+  const table = catalogs.find((entry) => entry.id === activeId) || catalogs[0];
+  return table ? table.byChar : new Map();
+}
 
 const KINDS = new Set(["char", "cap", "num", "space", "break", "raw", "unknown"]);
 
@@ -145,29 +176,9 @@ export function translateText(text) {
       i += ch.length;
       continue;
     }
-    if (ch >= "0" && ch <= "9") {
-      out.push(cell(NUM, "num", i, "num"));
-      while (i < src.length && src[i] >= "0" && src[i] <= "9") {
-        const d = src[i];
-        const letter = "jabcdefghi"[Number(d)];
-        out.push(cell(LETTERS[letter] ?? 0, d, i, "char"));
-        i += 1;
-      }
-      continue;
-    }
-    const lower = ch.toLowerCase();
-    if (Object.prototype.hasOwnProperty.call(LETTERS, lower)) {
-      if (lower !== ch) out.push(cell(CAP, "maj", i, "cap"));
-      out.push(cell(LETTERS[lower], ch, i, "char"));
-      i += ch.length;
-      continue;
-    }
-    if (Object.prototype.hasOwnProperty.call(PUNCT, ch)) {
-      out.push(cell(PUNCT[ch], ch, i, "char"));
-      i += ch.length;
-      continue;
-    }
-    out.push(cell(0, ch, i, "unknown"));
+    const found = activeMap().get(ch);
+    if (found) out.push(cell(dots(...found), ch, i, "char"));
+    else out.push(cell(0, ch, i, "unknown"));
     i += ch.length;
   }
   return out;
@@ -265,6 +276,7 @@ export const DEFAULT_SETTINGS = {
   renderMode: "visavis",
   keyboard: false,
   keymap: "azerty",
+  table: DEFAULT_TABLE_ID,
   followFocus: true,
   showCursorPins: true,
 };

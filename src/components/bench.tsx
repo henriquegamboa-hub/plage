@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Download } from "lucide-react";
+import { BRAILLE_TABLES, DEFAULT_BRAILLE_TABLE_ID } from "@/lib/braille";
 import {
+  dots,
   matchBinding,
-  translateText,
+  unicodeFromMask,
   type Binding,
 } from "../../public/extension/braille-core.js";
 
@@ -63,10 +65,38 @@ function summarize(detail: ActionDetail) {
   return bits.join(" · ");
 }
 
-function payloadOf(text: string, cursor: number, rich: boolean) {
+function cellsFor(text: string, tableId: string) {
+  const table = BRAILLE_TABLES.find((entry) => entry.id === tableId) ?? BRAILLE_TABLES[0];
+  const src = text.slice(0, 8000);
+  const cells: { mask: number; unicode: string; label: string; textIndex: number; kind: string }[] = [];
+  for (let i = 0; i < src.length; ) {
+    const cp = src.codePointAt(i);
+    if (cp == null) break;
+    const ch = String.fromCodePoint(cp);
+    const push = (mask: number, label: string, kind: string) => {
+      cells.push({ mask, unicode: unicodeFromMask(mask), label, textIndex: i, kind });
+    };
+    if (ch === "\r") {
+      i += ch.length;
+      continue;
+    }
+    if (ch === "\n") push(0, "↵", "break");
+    else if (ch === " " || ch === "\t") push(0, "␣", "space");
+    else if (cp >= 0x2800 && cp <= 0x28ff) push(cp - 0x2800, "", "raw");
+    else {
+      const found = table.dotsForChar(ch);
+      if (found) push(dots(...found), ch, "char");
+      else push(0, ch, "unknown");
+    }
+    i += ch.length;
+  }
+  return cells;
+}
+
+function payloadOf(text: string, cursor: number, rich: boolean, tableId: string) {
   const base = { text, cursor, source: "vis-à-vis", authoritative: true as const };
   if (!rich) return base;
-  const cells = translateText(text);
+  const cells = cellsFor(text, tableId);
   return { ...base, cells, braille: cells.map((cell) => cell.unicode).join("") };
 }
 
@@ -74,6 +104,7 @@ export function Bench() {
   const [text, setText] = useState(SAMPLE);
   const [cursor, setCursor] = useState(0);
   const [rich, setRich] = useState(false);
+  const [tableId, setTableId] = useState(DEFAULT_BRAILLE_TABLE_ID);
   const [frameReady, setFrameReady] = useState(false);
   const [log, setLog] = useState<LogItem[]>([]);
   const [lastRaw, setLastRaw] = useState("En attente d’une touche de la plage.");
@@ -92,13 +123,13 @@ export function Bench() {
 
   useEffect(() => {
     if (!frameReady) return;
-    const payload = payloadOf(textRef.current, cursorRef.current, rich);
+    const payload = payloadOf(textRef.current, cursorRef.current, rich, tableId);
     frameRef.current?.contentWindow?.postMessage(
       { source: "plage-host", type: "display-update", payload, origin: "page" },
       "*",
     );
     window.dispatchEvent(new CustomEvent("braille-display-update", { detail: payload }));
-  }, [text, cursor, rich, frameReady]);
+  }, [text, cursor, rich, tableId, frameReady]);
 
   useEffect(() => {
     function poke() {
@@ -111,6 +142,7 @@ export function Bench() {
       if (data.type === "ready" || data.type === "settings") {
         live.current.keyboard = !!data.settings?.keyboard;
         live.current.bindings = Array.isArray(data.settings?.bindings) ? data.settings.bindings : [];
+        if (typeof data.settings?.table === "string") setTableId(data.settings.table);
         setFrameReady(true);
       }
       if (data.type === "display-action") apply(data.detail as ActionDetail);
