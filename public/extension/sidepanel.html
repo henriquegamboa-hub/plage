@@ -48,6 +48,14 @@
     <div class="display-wrap" id="displayWrap">
       <div id="line" class="line" data-render="visavis" role="group" aria-label="Ligne braille"></div>
     </div>
+    <details class="trace">
+      <summary>Codes</summary>
+      <p id="received" class="received">(vide)</p>
+    </details>
+    <details class="trace">
+      <summary>Messages</summary>
+      <ol id="trace"></ol>
+    </details>
 
     <div class="write" data-plage-ignore>
       <label>
@@ -70,7 +78,9 @@
       </label>
     </div>
 
-    <div class="keys dots" role="toolbar" aria-label="Huit boutons principaux, clavier US ANSI">
+    <div class="saisie">
+      <div id="chordPreview" class="chord-preview" aria-hidden="true"></div>
+      <div class="keys dots" role="toolbar" aria-label="Huit boutons principaux, clavier US ANSI">
       <button type="button" data-action="dot" disabled data-dot="7" data-key="a" aria-label="Point 7, touche a">
         <span class="dot-key">a</span><span class="dot-num">7</span>
       </button>
@@ -96,6 +106,7 @@
       <button type="button" data-action="dot" disabled data-dot="8" data-key=";" aria-label="Point 8, touche point-virgule">
         <span class="dot-key">;</span><span class="dot-num">8</span>
       </button>
+      </div>
     </div>
 
     <div class="write-foot" data-plage-ignore>
@@ -106,17 +117,13 @@
     <div class="keys lower">
       <button type="button" data-action="space" class="grow">Espace</button>
       <button type="button" data-action="backspace">Effacer</button>
-      <button type="button" id="kbdToggle" aria-pressed="false">
+      <button type="button" id="kbdToggle" aria-pressed="false" aria-label="Mapping clavier">
         <span class="led tiny" aria-hidden="true"></span>
-        Mapping clavier
+        <span id="kbdToggleLabel">Inactif</span>
       </button>
     </div>
 
     <div class="slim" data-plage-ignore>
-      <label>
-        Table
-        <select id="table" aria-label="Table d’accords"></select>
-      </label>
       <label>Cellules <input id="cellCount" type="number" min="8" max="80" step="1" value="20" /></label>
       <button type="button" data-preset="20">20</button>
       <button type="button" data-preset="40">40</button>
@@ -139,13 +146,6 @@
     </div>
 
     <p id="keymapHelp" class="help" hidden></p>
-
-    <section id="chart" class="chart" aria-label="Table d’accords"></section>
-
-    <details class="local" data-plage-ignore>
-      <summary>Texte local</summary>
-      <textarea id="manual" rows="2" placeholder="Affiche ce texte sans passer par la page."></textarea>
-    </details>
 
     <script type="module" src="sidepanel.js"></script>
   </body>

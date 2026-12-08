@@ -4,24 +4,70 @@
  */
 import {
   DEFAULT_SETTINGS,
-  DEFAULT_TABLE_ID,
-  activeTable,
   bindingsFor,
   cellsFromPayload,
   chordDot,
   dotsFromMask,
   helpText,
-  hintForCell,
-  listTables,
-  loadTables,
-  matchBinding,
-  setActiveTable,
+  isNumpadCode,
+  numpadCommand,
+  rawDots,
 } from "./braille-core.js";
 import { ENCODE_MODES, PRESS_TEMPOS, createChordInput } from "./chord-input.js";
-import { chartFor } from "./chord-chart.js";
 
 const chromeApi = globalThis.chrome;
 const EXTENSION = Boolean(chromeApi?.runtime?.id);
+
+async function ensurePageScripts(tabId) {
+  if (tabId == null || !EXTENSION || !chromeApi.scripting?.executeScript) return;
+  const target = { tabId };
+  try {
+    await chromeApi.scripting.executeScript({
+      target,
+      files: ["hid-device.js", "page-bridge.js"],
+      world: "MAIN",
+    });
+  } catch {
+    return;
+  }
+  try {
+    await chromeApi.scripting.executeScript({ target, files: ["content.js"] });
+  } catch {
+    /* monde isolé indisponible sur cet onglet */
+  }
+}
+
+async function injectOpenPages() {
+  if (!EXTENSION || !chromeApi.tabs?.query) return;
+  let tabs = [];
+  try {
+    tabs = await chromeApi.tabs.query({});
+  } catch {
+    return;
+  }
+  for (const tab of tabs) {
+    if (tab.id == null) continue;
+    const url = tab.url || "";
+    if (url && !/^https?:/i.test(url)) continue;
+    await ensurePageScripts(tab.id);
+  }
+}
+
+async function activeTabId() {
+  const queries = [
+    { active: true, currentWindow: true },
+    { active: true, lastFocusedWindow: true },
+  ];
+  for (const query of queries) {
+    try {
+      const [tab] = await chromeApi.tabs.query(query);
+      if (tab && tab.id != null) return tab.id;
+    } catch {
+      /* le panneau n’a pas toujours de fenêtre d’onglets */
+    }
+  }
+  return null;
+}
 
 const $ = (id) => document.getElementById(id);
 const DOT_ORDER = [1, 4, 2, 5, 3, 6, 7, 8];
@@ -52,12 +98,11 @@ let previewDots = [];
 let liveChar = false;
 let unknownTimer = 0;
 let unknownUntil = 0;
-let chartTableId = "";
 
 const chords = createChordInput({
   resolve(raw) {
-    const table = activeTable();
-    return table ? table.resolveChord(raw) : null;
+    const dots = rawDots(raw);
+    return dots.length ? { dots } : null;
   },
   onPreview(next) {
     previewDots = next;
@@ -66,19 +111,19 @@ const chords = createChordInput({
   onProvisional(hit) {
     if (liveChar && hit) {
       perform({ action: "backspace" }, "chord");
-      perform({ action: "insert", text: hit.char, dots: hit.dots }, "chord");
+      perform({ action: "insert", dots: hit.dots }, "chord");
     } else if (liveChar && !hit) {
       perform({ action: "backspace" }, "chord");
       liveChar = false;
     } else if (!liveChar && hit) {
-      perform({ action: "insert", text: hit.char, dots: hit.dots }, "chord");
+      perform({ action: "insert", dots: hit.dots }, "chord");
       liveChar = true;
     }
   },
   onCommit(hit) {
     clearUnknown();
     liveChar = false;
-    perform({ action: "insert", text: hit.char, dots: hit.dots }, "chord");
+    perform({ action: "insert", dots: hit.dots }, "chord");
   },
   onUnknown() {
     showUnknown();
@@ -113,6 +158,7 @@ function adoptSettings(stored) {
   const bag = stored && typeof stored === "object" ? stored : null;
   const hadMode = bag && typeof bag.encodeMode === "string" && MODE_IDS.has(bag.encodeMode);
   state.settings = { ...DEFAULT_SETTINGS, ...(bag || {}) };
+  delete state.settings.table;
   if (!hadMode || !MODE_IDS.has(state.settings.encodeMode)) state.settings.encodeMode = defaultEncodeMode();
   const tempo = Number(state.settings.tempo);
   state.settings.tempo = TEMPO_MS.has(tempo) ? tempo : 0;
@@ -176,46 +222,60 @@ function statusText() {
   return `${who} · ${from}–${to} / ${total}${cur}`;
 }
 
-function present(detail, origin, reveal) {
+function stamp() {
+  const now = new Date();
+  return [now.getHours(), now.getMinutes(), now.getSeconds()]
+    .map((part) => String(part).padStart(2, "0"))
+    .join(":");
+}
+
+function quoteText(text) {
+  const raw = String(text ?? "").replace(/\s+/g, " ").trim();
+  if (!raw) return "(vide)";
+  return `«${raw.length > 60 ? raw.slice(0, 60) + "…" : raw}»`;
+}
+
+function rememberTrace(direction, who, summary) {
+  const list = $("trace");
+  if (!list) return;
+  const item = document.createElement("li");
+  item.textContent = `${stamp()}  ${direction}  ${who}  ${summary}`;
+  list.prepend(item);
+  while (list.children.length > 30) list.lastElementChild.remove();
+}
+
+function traceUpdate(detail, origin, via) {
+  const payload = detail && typeof detail === "object" ? detail : {};
+  const source = typeof payload.source === "string" && payload.source ? payload.source : origin || "sans source";
+  let summary = "(vide)";
+  if (Array.isArray(payload.cells)) summary = `${payload.cells.length} cellules`;
+  else if (typeof payload.braille === "string" && payload.braille) summary = "braille brut";
+  else if (typeof payload.text === "string" && payload.text) summary = quoteText(payload.text);
+  rememberTrace("←", `${via || "reçu"} · ${source}`, summary);
+}
+
+function traceAction(detail) {
+  const action = detail && detail.action ? detail.action : "?";
+  const source = detail && detail.source ? detail.source : "panneau";
+  let extra = "";
+  if (detail && Array.isArray(detail.dots) && detail.dots.length) extra = " " + detail.dots.join("-");
+  else if (detail && detail.dot != null) extra = ` point ${detail.dot}`;
+  else if (detail && detail.cell != null) extra = ` cellule ${Number(detail.cell) + 1}`;
+  rememberTrace("→", `${source} · onglet ${state.tabId ?? "?"}`, action + extra);
+}
+
+function present(detail, origin, reveal, via) {
+  traceUpdate(detail, origin, via);
+  const source = detail && typeof detail.source === "string" ? detail.source : "";
+  // Après un envoi du clavier, la ligne ne montre plus que ce message.
+  if (source !== "clavier" && state.sourceLabel === "clavier") return;
   state.lastDetail = detail && typeof detail === "object" ? detail : null;
   applyNormalized(cellsFromPayload(detail), origin, reveal);
-}
-
-function retranslate() {
-  const detail = state.lastDetail;
-  if (!detail || typeof detail.text !== "string") return;
-  const next = { ...detail };
-  delete next.cells;
-  delete next.braille;
-  delete next.labels;
-  delete next.textIndexes;
-  applyNormalized(cellsFromPayload(next), state.origin, false);
-}
-
-function fillTableSelect() {
-  const select = $("table");
-  select.replaceChildren();
-  for (const table of listTables()) {
-    const option = document.createElement("option");
-    option.value = table.id;
-    option.textContent = table.label;
-    select.append(option);
+  if (source === "clavier") {
+    state.offset = 0;
+    clampOffset();
+    render();
   }
-}
-
-function activateTableSetting() {
-  if (setActiveTable(state.settings.table)) return;
-  const fallback = listTables().some((table) => table.id === DEFAULT_TABLE_ID)
-    ? DEFAULT_TABLE_ID
-    : listTables()[0]?.id;
-  if (!fallback) return;
-  state.settings.table = fallback;
-  setActiveTable(fallback);
-}
-
-async function prepareTables() {
-  await loadTables();
-  fillTableSelect();
 }
 
 function applyNormalized(norm, origin, reveal) {
@@ -252,8 +312,8 @@ function buildDetail(partial, source, edge) {
     source,
     label: shown ? labelOf(shown) : null,
     unicode: shown ? shown.unicode : null,
-    dots: Array.isArray(partial.dots) ? partial.dots : shown ? dotsFromMask(shown.mask) : null,
-    text: typeof partial.text === "string" ? partial.text : null,
+    dots: Array.isArray(partial.dots) ? rawDots(partial.dots) : shown ? dotsFromMask(shown.mask) : null,
+    text: null,
     edge: !!edge,
   };
 }
@@ -326,26 +386,28 @@ function setKeyboard(on) {
   renderChrome();
 }
 
-function takeChord(event, phase, prevent) {
-  if (!state.settings.keyboard) return false;
+function takeNumpad(event, prevent) {
+  if (!state.settings.keyboard || !isNumpadCode(event.code)) return false;
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
-  const dot = chordDot(event.code);
-  if (dot == null) return false;
   if (prevent) {
     event.preventDefault();
     event.stopPropagation();
   }
-  if (phase === "down") {
-    if (event.repeat) return true;
-    chords.press(event.code, dot);
-  } else {
-    chords.release(event.code);
+  const dot = chordDot(event.code);
+  if (dot != null) {
+    if (!event.repeat) chords.press(event.code, dot);
+    return true;
+  }
+  if (!event.repeat) {
+    const command = numpadCommand(event.code);
+    if (command) runBinding(command, "keyboard");
   }
   return true;
 }
 
 function handleKey(event, prevent) {
-  if (event.key === "Escape" && state.settings.keyboard) {
+  if (takeNumpad(event, prevent)) return true;
+  if (event.key === "Escape" && state.settings.keyboard && !event.metaKey && !event.ctrlKey && !event.altKey) {
     if (prevent) {
       event.preventDefault();
       event.stopPropagation();
@@ -353,23 +415,7 @@ function handleKey(event, prevent) {
     setKeyboard(false);
     return true;
   }
-  if (takeChord(event, "down", prevent)) return true;
-  if (!state.settings.keyboard) return false;
-  const binding = matchBinding(event, state.bindings);
-  if (binding?.action === "dot" && event.repeat) {
-    if (prevent) {
-      event.preventDefault();
-      event.stopPropagation();
-    }
-    return true;
-  }
-  if (!binding) return false;
-  if (prevent) {
-    event.preventDefault();
-    event.stopPropagation();
-  }
-  runBinding(binding, "keyboard");
-  return true;
+  return false;
 }
 
 function renderChrome() {
@@ -378,6 +424,8 @@ function renderChrome() {
   $("led").classList.toggle("on", on);
   $("kbdToggle").querySelector(".led").classList.toggle("on", on);
   $("kbdToggle").setAttribute("aria-pressed", on ? "true" : "false");
+  $("kbdToggle").setAttribute("aria-label", on ? "Mapping clavier activé" : "Mapping clavier inactif");
+  $("kbdToggleLabel").textContent = on ? "Activé" : "Inactif";
   $("kbdFlag").hidden = !on;
   const help = $("keymapHelp");
   help.hidden = !on;
@@ -385,11 +433,20 @@ function renderChrome() {
   $("cellCount").value = String(state.settings.cellCount);
   $("renderMode").value = state.settings.renderMode;
   $("keymap").value = state.settings.keymap;
-  if ([...$("table").options].some((option) => option.value === state.settings.table)) {
-    $("table").value = state.settings.table;
-  }
   $("follow").checked = !!state.settings.followFocus;
   $("status").textContent = statusText();
+  const who = state.sourceLabel || (state.origin === "vide" ? "" : state.origin);
+  const codes = state.cells
+    .map((cell) => {
+      const list = dotsFromMask(cell.mask);
+      return list.length ? list.join("-") : "∅";
+    })
+    .join(" ");
+  $("received").textContent = codes
+    ? `${who ? who + " · " : ""}${codes.length > 80 ? codes.slice(0, 80) + "…" : codes}`
+    : state.text
+      ? `Texte reçu${who ? " · " + who : ""} : ${quoteText(state.text)}`
+      : "(vide)";
   $("line").dataset.render = state.settings.renderMode;
 }
 
@@ -429,14 +486,16 @@ function renderLine() {
     route.className = "route";
     route.dataset.action = "routing";
     route.dataset.cell = String(i);
-    const hint = state.settings.keyboard ? hintForCell(i, state.settings.keymap) : "";
-    route.textContent = hint || "•";
+    const arrow = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    arrow.setAttribute("viewBox", "0 0 16 16");
+    arrow.setAttribute("aria-hidden", "true");
+    const arrowPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    arrowPath.setAttribute("d", "M3.2 5.5 8 10.3l4.8-4.8");
+    arrow.append(arrowPath);
+    route.append(arrow);
     const dots = dotsFromMask(shown.mask);
     const name = labelOf(shown);
-    route.setAttribute(
-      "aria-label",
-      `Routage ${i + 1}${name ? ", " + name : ""}${hint ? ", touche " + hint : ""}`,
-    );
+    route.setAttribute("aria-label", `Routage ${i + 1}${name ? ", " + name : ""}`);
     route.title = [name, shown.unicode, dots.length ? "points " + dots.join("-") : "vide"]
       .filter(Boolean)
       .join(" · ");
@@ -464,6 +523,7 @@ function renderLine() {
     const label = document.createElement("span");
     label.className = "label";
     label.textContent = name;
+    label.hidden = !name;
 
     col.append(route, cellBox, label);
     line.append(col);
@@ -471,31 +531,46 @@ function renderLine() {
 }
 
 function hintText() {
-  if (Date.now() < unknownUntil) return "Accord inconnu.";
+  if (Date.now() < unknownUntil) return "Accord vide.";
   const mode = chords.mode;
   if (previewDots.length === 0) return IDLE_HINT[mode] || "";
-  const pending = activeTable()?.resolveChord(previewDots) ?? null;
-  if (!pending) return "Aucun signe.";
+  const code = previewDots.join("-");
   const toggles = chords.toggleDots();
   const keyboardChord = mode === "toggle-button" && previewDots.some((dot) => !toggles.includes(dot));
-  if (mode === "toggle-button" && !keyboardChord) return "Encodez.";
+  if (mode === "toggle-button" && !keyboardChord) return `Encodez ${code}.`;
   if (mode === "press") {
-    if (chords.tempo === 0) return "À l’appui.";
+    if (chords.tempo === 0) return `À l’appui : ${code}.`;
     const label = PRESS_TEMPOS.find((entry) => entry.ms === chords.tempo)?.label ?? "Immédiat";
-    return `Tempo ${label}.`;
+    return `Tempo ${label} : ${code}.`;
   }
-  return `Relâchez : ${pending.char}`;
+  return `Relâchez : ${code}`;
+}
+
+function renderChordPreview() {
+  const box = $("chordPreview");
+  if (!box) return;
+  const cell = document.createElement("div");
+  cell.className = "cell";
+  const on = new Set(previewDots);
+  for (const dot of DOT_ORDER) {
+    const pip = document.createElement("span");
+    pip.className = "dot" + (on.has(dot) ? " on" : "");
+    pip.dataset.dot = String(dot);
+    cell.append(pip);
+  }
+  box.replaceChildren(cell);
 }
 
 function renderWriteState() {
   const mode = state.settings.encodeMode;
   const latch = mode === "toggle-button";
+  renderChordPreview();
   for (const button of document.querySelectorAll('[data-action="dot"]')) {
     const dot = Number(button.dataset.dot);
     const down = previewDots.includes(dot);
     button.dataset.down = down ? "1" : "0";
     button.setAttribute("aria-pressed", down ? "true" : "false");
-    button.disabled = !latch;
+    button.disabled = false;
   }
   $("tempoWrap").hidden = mode !== "press";
   $("tempo").value = String(state.settings.tempo);
@@ -506,62 +581,10 @@ function renderWriteState() {
   $("chordHint").textContent = hintText();
 }
 
-function renderChart() {
-  const table = activeTable();
-  const id = table?.id || "";
-  const root = $("chart");
-  if (id === chartTableId && root.childElementCount > 0) return;
-  chartTableId = id;
-  root.replaceChildren();
-  if (!table) return;
-  const title = document.createElement("h2");
-  title.textContent = `Table ${table.name}`;
-  root.append(title);
-  const signs = new Map(table.signs.map((sign) => [sign.char, sign]));
-  for (const section of chartFor(table.signs)) {
-    const block = document.createElement("section");
-    const heading = document.createElement("h3");
-    heading.textContent = section.label;
-    const grid = document.createElement("div");
-    grid.className = "chart-grid";
-    for (const char of section.rows.flat()) {
-      const sign = char ? signs.get(char) : null;
-      if (!sign) {
-        const gap = document.createElement("span");
-        gap.className = "chart-gap";
-        gap.setAttribute("aria-hidden", "true");
-        grid.append(gap);
-        continue;
-      }
-      const button = document.createElement("button");
-      button.type = "button";
-      button.dataset.chartChar = sign.char;
-      button.title = `Points ${sign.dots.join("-")}`;
-      button.setAttribute("aria-label", `Insérer ${sign.char}`);
-      const mini = document.createElement("span");
-      mini.className = "mini";
-      mini.setAttribute("aria-hidden", "true");
-      for (const dot of DOT_ORDER) {
-        const pip = document.createElement("i");
-        if (sign.dots.includes(dot)) pip.className = "on";
-        mini.append(pip);
-      }
-      const glyph = document.createElement("span");
-      glyph.className = "chart-char";
-      glyph.textContent = sign.char;
-      button.append(mini, glyph);
-      grid.append(button);
-    }
-    block.append(heading, grid);
-    root.append(block);
-  }
-}
-
 function render() {
   renderChrome();
   renderLine();
   renderWriteState();
-  renderChart();
 }
 
 function persist() {
@@ -576,7 +599,6 @@ function createTransport() {
   if (!EXTENSION) {
     return {
       async init() {
-        await prepareTables();
         let stored = null;
         try {
           const raw = localStorage.getItem("plage-settings");
@@ -585,10 +607,9 @@ function createTransport() {
           /* réglages illisibles : on garde le défaut */
         }
         adoptSettings(stored);
-        activateTableSetting();
         state.bindings = bindingsFor(state.settings.keymap);
         const boot = readBootHash();
-        if (boot) present(boot, "page", true);
+        if (boot) present(boot, "page", true, "démarrage");
         const announce = () => {
           parent.postMessage(
             { source: "plage-panel", type: "ready", settings: publicSettings() },
@@ -604,6 +625,7 @@ function createTransport() {
         parent.postMessage({ source: "plage-panel", type: "settings", settings }, "*");
       },
       sendAction(detail) {
+        traceAction(detail);
         parent.postMessage({ source: "plage-panel", type: "display-action", detail }, "*");
       },
     };
@@ -611,24 +633,23 @@ function createTransport() {
 
   return {
     async init() {
-      await prepareTables();
       const bag = await chromeApi.storage.local.get("settings");
       adoptSettings(bag.settings);
-      activateTableSetting();
       state.bindings = bindingsFor(state.settings.keymap);
       persist();
-      const [tab] = await chromeApi.tabs.query({ active: true, currentWindow: true });
-      state.tabId = tab?.id ?? null;
+      state.tabId = await activeTabId();
       if (state.tabId != null) {
         const row = await chromeApi.runtime.sendMessage({ type: "get-last", tabId: state.tabId }).catch(() => null);
-        if (row?.payload) present(row.payload, row.origin || "page", true);
+        if (row?.payload) present(row.payload, row.origin || "page", true, "mémoire");
       }
       chromeApi.runtime.onMessage.addListener((msg) => {
         if (!msg || typeof msg !== "object") return;
         if (msg.type === "display-update") {
-          if (state.tabId != null && msg.tabId != null && msg.tabId !== state.tabId) return;
-          if (document.activeElement === $("manual")) return;
-          present(msg.payload, msg.origin || "page", false);
+          // Le message brut du script de contenu n’a pas d’onglet : le service
+          // worker le renvoie avec tabId. On ignore le doublon.
+          if (msg.tabId == null) return;
+          state.tabId = msg.tabId;
+          present(msg.payload, msg.origin || "page", false, msg.via || "page");
         }
         if (msg.type === "hotkey") {
           if (state.tabId != null && msg.tabId != null && msg.tabId !== state.tabId) return;
@@ -649,33 +670,46 @@ function createTransport() {
         }
       });
       chromeApi.tabs.onActivated.addListener(async ({ tabId }) => {
-        state.tabId = tabId;
+        await ensurePageScripts(tabId);
         const row = await chromeApi.runtime.sendMessage({ type: "get-last", tabId }).catch(() => null);
-        if (row?.payload) present(row.payload, row.origin || "page", true);
-        else {
-          state.cells = [];
-          state.text = "";
-          state.cursor = null;
-          state.cursorCell = null;
-          state.offset = 0;
-          state.origin = "vide";
-          state.sourceLabel = "";
-          state.lastDetail = null;
-          render();
+        if (row?.payload && typeof row.payload.text === "string") {
+          state.tabId = tabId;
+          present(row.payload, row.origin || "page", true, "activation");
+          return;
         }
+        // Un focus sur le panneau ne doit pas effacer la ligne déjà reçue.
+        if (state.text) return;
+        state.tabId = tabId;
+        state.cells = [];
+        state.text = "";
+        state.cursor = null;
+        state.cursorCell = null;
+        state.offset = 0;
+        state.origin = "vide";
+        state.sourceLabel = "";
+        state.lastDetail = null;
+        render();
       });
+      if (chromeApi.tabs.onUpdated) {
+        chromeApi.tabs.onUpdated.addListener((tabId, info) => {
+          if (info.status === "complete") void ensurePageScripts(tabId);
+        });
+      }
+      void injectOpenPages();
     },
     saveSettings(settings) {
       chromeApi.storage.local.set({ settings });
       chromeApi.runtime.sendMessage({ type: "settings", settings }).catch(() => {});
     },
     async sendAction(detail) {
-      if (state.tabId == null) {
-        const [tab] = await chromeApi.tabs.query({ active: true, currentWindow: true });
-        state.tabId = tab?.id ?? null;
-      }
-      if (state.tabId == null) return;
-      chromeApi.runtime.sendMessage({ type: "display-action", tabId: state.tabId, detail }).catch(() => {});
+      if (state.tabId == null) state.tabId = await activeTabId();
+      traceAction(detail);
+      // Le service worker choisit l’onglet : le panneau, une fois focalisé,
+      // ne voit souvent aucun onglet, et un id deviné envoie dans le vide.
+      const reply = await chromeApi.runtime
+        .sendMessage({ type: "display-action", detail, tabId: state.tabId })
+        .catch(() => null);
+      if (!reply?.ok) rememberTrace("→", "vis-à-vis", "non envoyé");
     },
   };
 }
@@ -695,19 +729,6 @@ function publicSettings() {
   return { ...state.settings, bindings: state.bindings };
 }
 
-function onManualInput() {
-  const manual = $("manual");
-  present(
-    {
-      text: manual.value,
-      cursor: manual.selectionStart || 0,
-      source: "manuel",
-    },
-    "manuel",
-    false,
-  );
-}
-
 document.body.addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button || button.closest("[data-plage-ignore]")) return;
@@ -725,7 +746,7 @@ document.body.addEventListener("click", (event) => {
 
 for (const button of document.querySelectorAll('[data-action="dot"]')) {
   button.addEventListener("pointerdown", (event) => {
-    if (chords.mode !== "toggle-button" || event.button !== 0) return;
+    if (event.button !== 0) return;
     event.preventDefault();
     try {
       button.setPointerCapture(event.pointerId);
@@ -741,6 +762,11 @@ for (const button of document.querySelectorAll('[data-action="dot"]')) {
 window.addEventListener(
   "keydown",
   (event) => {
+    if (takeNumpad(event, true)) return;
+    if (event.key === "Escape") {
+      handleKey(event, true);
+      return;
+    }
     const target = event.target;
     if (target instanceof Element && target.closest("[data-plage-ignore]")) return;
     handleKey(event, true);
@@ -751,11 +777,12 @@ window.addEventListener(
 window.addEventListener(
   "keyup",
   (event) => {
-    if (!state.settings.keyboard) return;
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
-    if (chordDot(event.code) == null) return;
-    event.preventDefault();
-    chords.release(event.code);
+    if (state.settings.keyboard && isNumpadCode(event.code) && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (chordDot(event.code) != null) chords.release(event.code);
+      return;
+    }
   },
   true,
 );
@@ -766,11 +793,12 @@ window.addEventListener("message", (event) => {
     parent.postMessage({ source: "plage-panel", type: "ready", settings: publicSettings() }, "*");
   }
   if (event.data.type === "display-update") {
-    if (document.activeElement === $("manual")) return;
-    present(event.data.payload, event.data.origin || "page", false);
+    present(event.data.payload, event.data.origin || "page", false, "hôte");
   }
   if (event.data.type === "keydown") handleKey(event.data, false);
-  if (event.data.type === "keyup") takeChord(event.data, "up", false);
+  if (event.data.type === "keyup" && isNumpadCode(event.data.code) && chordDot(event.data.code) != null) {
+    chords.release(event.data.code);
+  }
 });
 
 $("cellCount").addEventListener("change", () => {
@@ -803,14 +831,6 @@ $("keymap").addEventListener("change", () => {
   render();
 });
 
-$("table").addEventListener("change", () => {
-  if (!setActiveTable($("table").value)) return;
-  state.settings.table = $("table").value;
-  retranslate();
-  persist();
-  render();
-});
-
 $("follow").addEventListener("change", () => {
   state.settings.followFocus = $("follow").checked;
   persist();
@@ -838,22 +858,5 @@ $("tempo").addEventListener("change", () => {
 $("encode").addEventListener("click", () => {
   chords.encode();
 });
-
-$("chart").addEventListener("mousedown", (event) => {
-  if (event.target.closest("[data-chart-char]")) event.preventDefault();
-});
-
-$("chart").addEventListener("click", (event) => {
-  const button = event.target.closest("[data-chart-char]");
-  if (!button) return;
-  const table = activeTable();
-  const sign = table?.signs.find((item) => item.char === button.dataset.chartChar);
-  if (!sign) return;
-  perform({ action: "insert", text: sign.char, dots: sign.dots }, "chart");
-});
-
-$("manual").addEventListener("input", onManualInput);
-$("manual").addEventListener("keyup", onManualInput);
-$("manual").addEventListener("click", onManualInput);
 
 void transport.init().then(() => render()).catch(() => render());

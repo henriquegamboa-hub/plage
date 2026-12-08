@@ -18,10 +18,10 @@ export const PRESS_TEMPOS = [
 
 /**
  * @param {{
- *   resolve: (dots: number[]) => { char: string, dots: number[] } | null,
+ *   resolve: (dots: number[]) => { dots: number[] } | null,
  *   onPreview: (dots: number[]) => void,
- *   onProvisional: (hit: { char: string, dots: number[] } | null) => void,
- *   onCommit: (hit: { char: string, dots: number[] }) => void,
+ *   onProvisional: (hit: { dots: number[] } | null) => void,
+ *   onCommit: (hit: { dots: number[] }) => void,
  *   onUnknown: () => void,
  *   onLock: () => void,
  * }} hooks

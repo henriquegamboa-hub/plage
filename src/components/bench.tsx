@@ -1,37 +1,43 @@
 import { useEffect, useRef, useState } from "react";
 import { Download } from "lucide-react";
-import { BRAILLE_TABLES, DEFAULT_BRAILLE_TABLE_ID } from "@/lib/braille";
 import {
   chordDot,
-  dots,
-  matchBinding,
-  unicodeFromMask,
+  isNumpadCode,
+  numpadCommand,
+  rawDots,
   type Binding,
 } from "../../public/extension/braille-core.js";
+import "../../public/extension/hid-device.js";
 
 function publicAsset(path: string): string {
   return `${import.meta.env.BASE_URL}${path.replace(/^\//, "")}`;
 }
 
-const SAMPLE =
-  "Bonjour vis-à-vis.\n\nCette ligne sert à tester la plage : les accents (café, être, Noël), les guillemets « oui », et le nombre 42. Elle est assez longue pour dépasser vingt cellules — utilisez Précédent et Suivant.";
-
 const SNIPPET = `window.BrailleDisplay.update({
-  text: "Bonjour",
-  cursor: 0,
+  cells: [{ dots: [1, 2], textIndex: 0, kind: "raw" }],
+  cursor: 1,
+  cursorKind: "cell",
   source: "vis-a-vis",
 });
 
 window.addEventListener("braille-display-action", (event) => {
-  const { action, cell, textIndex, key } = event.detail;
+  const { action, dots } = event.detail;
 });`;
 
 const BOOT_HASH = encodeURIComponent(
-  JSON.stringify({ text: SAMPLE, cursor: 0, source: "vis-à-vis", authoritative: true }),
+  JSON.stringify({
+    cells: [],
+    cursor: 0,
+    cursorKind: "cell",
+    source: "vis-à-vis",
+    authoritative: true,
+  }),
 );
 
 const PANEL_SRC = `${publicAsset("extension/sidepanel.html")}#${BOOT_HASH}`;
 const ZIP_HREF = publicAsset("plage-braille.zip");
+
+type RawCell = { dots: number[] };
 
 type ActionDetail = {
   action: string;
@@ -59,8 +65,6 @@ function summarize(detail: ActionDetail) {
     detail.dot != null ? `point ${detail.dot}` : "",
     detail.cell != null ? `cellule ${detail.cell + 1}` : "",
     detail.textIndex != null ? `index ${detail.textIndex}` : "",
-    detail.label ? `«${detail.label}»` : "",
-    detail.text ? `texte ${detail.text}` : "",
     detail.dots?.length ? `points ${detail.dots.join("-")}` : "",
     detail.source || "",
     detail.edge ? "bord" : "",
@@ -68,71 +72,79 @@ function summarize(detail: ActionDetail) {
   return bits.join(" · ");
 }
 
-function cellsFor(text: string, tableId: string) {
-  const table = BRAILLE_TABLES.find((entry) => entry.id === tableId) ?? BRAILLE_TABLES[0];
-  const src = text.slice(0, 8000);
-  const cells: { mask: number; unicode: string; label: string; textIndex: number; kind: string }[] = [];
-  for (let i = 0; i < src.length; ) {
-    const cp = src.codePointAt(i);
-    if (cp == null) break;
-    const ch = String.fromCodePoint(cp);
-    const push = (mask: number, label: string, kind: string) => {
-      cells.push({ mask, unicode: unicodeFromMask(mask), label, textIndex: i, kind });
-    };
-    if (ch === "\r") {
-      i += ch.length;
-      continue;
-    }
-    if (ch === "\n") push(0, "↵", "break");
-    else if (ch === " " || ch === "\t") push(0, "␣", "space");
-    else if (cp >= 0x2800 && cp <= 0x28ff) push(cp - 0x2800, "", "raw");
-    else {
-      const found = table.dotsForChar(ch);
-      if (found) push(dots(...found), ch, "char");
-      else push(0, ch, "unknown");
-    }
-    i += ch.length;
-  }
-  return cells;
+function codeOf(cell: RawCell) {
+  return cell.dots.length ? cell.dots.join("-") : "∅";
 }
 
-function payloadOf(text: string, cursor: number, rich: boolean, tableId: string) {
-  const base = { text, cursor, source: "vis-à-vis", authoritative: true as const };
-  if (!rich) return base;
-  const cells = cellsFor(text, tableId);
-  return { ...base, cells, braille: cells.map((cell) => cell.unicode).join("") };
+function payloadOf(cells: RawCell[], cursor: number) {
+  return {
+    cells: cells.map((cell, index) => ({
+      dots: cell.dots,
+      textIndex: index,
+      kind: cell.dots.length ? "raw" : "space",
+    })),
+    cursor,
+    cursorKind: "cell" as const,
+    source: "vis-à-vis",
+    authoritative: true as const,
+  };
+}
+
+function applyCells(cells: RawCell[], cursor: number, detail: ActionDetail) {
+  const dots = rawDots(detail.dots ?? []);
+  if (detail.action === "insert") {
+    if (dots.length === 0) return null;
+    const next = cells.slice();
+    next.splice(cursor, 0, { dots });
+    return { cells: next, cursor: cursor + 1 };
+  }
+  if (detail.action === "space") {
+    const next = cells.slice();
+    next.splice(cursor, 0, { dots: [] });
+    return { cells: next, cursor: cursor + 1 };
+  }
+  if (detail.action === "backspace") {
+    if (cursor === 0) return null;
+    const next = cells.slice();
+    next.splice(cursor - 1, 1);
+    return { cells: next, cursor: cursor - 1 };
+  }
+  if (detail.action === "home") return { cells, cursor: 0 };
+  if (detail.action === "end") return { cells, cursor: cells.length };
+  if (detail.action === "routing") {
+    const index =
+      typeof detail.absoluteCell === "number" && detail.absoluteCell >= 0
+        ? detail.absoluteCell
+        : typeof detail.textIndex === "number" && detail.textIndex >= 0
+          ? detail.textIndex
+          : null;
+    if (index == null) return null;
+    return { cells, cursor: Math.min(index, cells.length) };
+  }
+  return null;
 }
 
 export function Bench() {
-  const [text, setText] = useState(SAMPLE);
+  const [cells, setCells] = useState<RawCell[]>([]);
   const [cursor, setCursor] = useState(0);
-  const [rich, setRich] = useState(false);
-  const [tableId, setTableId] = useState(DEFAULT_BRAILLE_TABLE_ID);
   const [frameReady, setFrameReady] = useState(false);
   const [log, setLog] = useState<LogItem[]>([]);
   const [lastRaw, setLastRaw] = useState("En attente d’une touche de la plage.");
   const frameRef = useRef<HTMLIFrameElement>(null);
-  const taRef = useRef<HTMLTextAreaElement>(null);
-  const textRef = useRef(SAMPLE);
+  const cellsRef = useRef<RawCell[]>([]);
   const cursorRef = useRef(0);
   const seq = useRef(0);
   const live = useRef<{ keyboard: boolean; bindings: Binding[] }>({ keyboard: false, bindings: [] });
 
   useEffect(() => {
-    const el = taRef.current;
-    if (!el || document.activeElement !== el) return;
-    if (el.selectionStart !== cursor) el.setSelectionRange(cursor, cursor);
-  }, [text, cursor]);
-
-  useEffect(() => {
     if (!frameReady) return;
-    const payload = payloadOf(textRef.current, cursorRef.current, rich, tableId);
+    const payload = payloadOf(cellsRef.current, cursorRef.current);
     frameRef.current?.contentWindow?.postMessage(
       { source: "plage-host", type: "display-update", payload, origin: "page" },
       "*",
     );
     window.dispatchEvent(new CustomEvent("braille-display-update", { detail: payload }));
-  }, [text, cursor, rich, tableId, frameReady]);
+  }, [cells, cursor, frameReady]);
 
   useEffect(() => {
     function poke() {
@@ -145,7 +157,6 @@ export function Bench() {
       if (data.type === "ready" || data.type === "settings") {
         live.current.keyboard = !!data.settings?.keyboard;
         live.current.bindings = Array.isArray(data.settings?.bindings) ? data.settings.bindings : [];
-        if (typeof data.settings?.table === "string") setTableId(data.settings.table);
         setFrameReady(true);
       }
       if (data.type === "display-action") apply(data.detail as ActionDetail);
@@ -166,72 +177,40 @@ export function Bench() {
         "*",
       );
     }
-    function isChord(event: KeyboardEvent) {
-      return chordDot(event.code) != null && !event.metaKey && !event.ctrlKey && !event.altKey;
-    }
     function onKey(event: KeyboardEvent) {
-      const target = event.target;
-      const ignored = target instanceof Element && !!target.closest("[data-plage-ignore]");
-      if (!ignored && live.current.keyboard && isChord(event)) {
+      if (!live.current.keyboard || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (isNumpadCode(event.code)) {
         event.preventDefault();
         event.stopPropagation();
-        if (!event.repeat) postKey("keydown", event);
+        if (event.repeat) return;
+        if (chordDot(event.code) != null || numpadCommand(event.code)) postKey("keydown", event);
         return;
       }
-      if (ignored) return;
-      if (!live.current.keyboard) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        live.current.keyboard = false;
-        postKey("keydown", event);
-        return;
-      }
-      if (!matchBinding(event, live.current.bindings)) return;
+      if (event.key !== "Escape") return;
       event.preventDefault();
-      event.stopPropagation();
+      live.current.keyboard = false;
       postKey("keydown", event);
     }
     function onKeyUp(event: KeyboardEvent) {
-      if (!live.current.keyboard || !isChord(event)) return;
+      if (!live.current.keyboard || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (!isNumpadCode(event.code)) return;
       event.preventDefault();
       event.stopPropagation();
-      postKey("keyup", event);
+      if (chordDot(event.code) != null) postKey("keyup", event);
     }
     function apply(detail: ActionDetail) {
-      const current = textRef.current;
-      let next = current;
-      let caret = cursorRef.current;
-      if (detail.action === "routing" && detail.textIndex != null && detail.textIndex >= 0) {
-        caret = Math.min(detail.textIndex, current.length);
-      } else if (detail.action === "space") {
-        next = current.slice(0, caret) + " " + current.slice(caret);
-        caret += 1;
-      } else if (detail.action === "backspace") {
-        if (caret > 0) {
-          next = current.slice(0, caret - 1) + current.slice(caret);
-          caret -= 1;
-        }
-      } else if (detail.action === "insert" && detail.text) {
-        next = current.slice(0, caret) + detail.text + current.slice(caret);
-        caret += detail.text.length;
-      } else if (detail.action === "home") caret = 0;
-      else if (detail.action === "end") caret = next.length;
-
-      textRef.current = next;
-      cursorRef.current = caret;
-      setText(next);
-      setCursor(caret);
       setLastRaw(JSON.stringify(detail, null, 2));
       setLog((prev) => [{ id: ++seq.current, summary: summarize(detail) }, ...prev].slice(0, 6));
-      window.dispatchEvent(new CustomEvent("braille-display-action", { detail }));
-
-      if (detail.action === "pan-left" || detail.action === "pan-right" || detail.action === "function") return;
-      window.setTimeout(() => {
-        const el = taRef.current;
-        if (!el) return;
-        el.focus();
-        el.setSelectionRange(cursorRef.current, cursorRef.current);
-      }, 0);
+      const next = applyCells(cellsRef.current, cursorRef.current, detail);
+      const actionEvent = new CustomEvent("braille-display-action", { detail, cancelable: true });
+      if (next) actionEvent.preventDefault();
+      window.dispatchEvent(actionEvent);
+      window.PlageHID?.emitInput(detail, { typeIntoFocus: !actionEvent.defaultPrevented });
+      if (!next) return;
+      cellsRef.current = next.cells;
+      cursorRef.current = next.cursor;
+      setCells(next.cells);
+      setCursor(next.cursor);
     }
     window.addEventListener("message", onMessage);
     window.addEventListener("keydown", onKey, true);
@@ -246,12 +225,8 @@ export function Bench() {
     };
   }, []);
 
-  function commit(next: string, caret: number) {
-    textRef.current = next;
-    cursorRef.current = caret;
-    setText(next);
-    setCursor(caret);
-  }
+  const shown = cells.map(codeOf);
+  shown.splice(cursor, 0, "|");
 
   return (
     <main className="studio">
@@ -278,36 +253,14 @@ export function Bench() {
             <h2>vis-à-vis</h2>
           </div>
           <p className="note">
-            Le texte part vers la plage. Un routage y replace le curseur ; Espace, Effacer et un caractère
-            encodé modifient la ligne ; Début et Fin déplacent le caret. Les quatre modes sont ceux de
-            vis-à-vis : le tempo n’apparaît qu’à l’appui, le bouton Encoder qu’en mode interrupteurs. La
-            table choisie s’affiche en dessous, et chaque signe s’insère d’un clic. Activez le mapping
-            clavier, puis tapez ici : a s d f j k l ; (points 7 3 2 1 4 5 6 8, clavier US ANSI) composent
-            l’accord. Échap le coupe.
+            La page et la plage s’échangent des codes bruts, points 1 à 8. Rien n’est traduit en
+            caractère. Espace ajoute une cellule vide, Effacer retire la précédente, le routage, Début
+            et Fin déplacent le curseur. Activez le mapping clavier, puis tapez ici : a s d f j k l ;
+            (points 7 3 2 1 4 5 6 8, clavier US ANSI) composent l’accord. Échap le coupe.
           </p>
-          <textarea
-            ref={taRef}
-            className="editor"
-            spellCheck={false}
-            aria-label="Texte de la page vis-à-vis"
-            value={text}
-            onChange={(event) => commit(event.target.value, event.target.selectionStart ?? 0)}
-            onSelect={(event) => {
-              const caret = event.currentTarget.selectionStart ?? 0;
-              if (caret !== cursorRef.current) {
-                cursorRef.current = caret;
-                setCursor(caret);
-              }
-            }}
-          />
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={rich}
-              onChange={(event) => setRich(event.target.checked)}
-            />
-            Envoyer les cellules déjà traduites (chemin que vis-à-vis peut utiliser)
-          </label>
+          <p className="editor" aria-label="Codes braille de la page">
+            {cells.length === 0 && cursor === 0 ? "|" : shown.join(" ")}
+          </p>
 
           <div className="log" aria-live="polite">
             <h3>Dernière action</h3>
@@ -325,7 +278,9 @@ export function Bench() {
             <summary>Protocole</summary>
             <p>
               Dans la vraie extension, <code>window.BrailleDisplay</code> est injecté dans la page. Ici, les
-              mêmes événements sont émis sur cette fenêtre.
+              mêmes événements sont émis sur cette fenêtre. La plage est aussi un périphérique WebHID
+              simulé (<code>navigator.hid</code>, « Plage braille ») : l’octet 1 d’un insert est le masque
+              des points.
             </p>
             <pre>{SNIPPET}</pre>
           </details>

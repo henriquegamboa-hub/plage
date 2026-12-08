@@ -35,37 +35,16 @@ export interface KeyLike {
   metaKey?: boolean;
 }
 
-export interface Sign {
-  char: string;
-  dots: number[];
-}
-
-export interface CompiledTable {
-  id: string;
-  name: string;
-  signs: Sign[];
-  resolveChord: (rawDots: number[]) => Sign | null;
-}
-
 export interface DefaultSettings {
   cellCount: number;
   renderMode: string;
   keyboard: boolean;
   keymap: string;
-  table: string;
   encodeMode: string;
   tempo: number;
   followFocus: boolean;
   showCursorPins: boolean;
 }
-
-export const DEFAULT_TABLE_ID: string;
-
-export function loadTables(): Promise<void>;
-export function installTableSources(pairs: Iterable<[string, string]>): void;
-export function listTables(): { id: string; name: string; label: string }[];
-export function setActiveTable(id: string): boolean;
-export function activeTable(): CompiledTable | null;
 
 export const CHORD_DOTS: Readonly<Record<string, number>>;
 export function chordDot(code: string | undefined): number | null;
@@ -73,11 +52,13 @@ export function chordDot(code: string | undefined): number | null;
 export function dots(...ns: number[]): number;
 export function unicodeFromMask(mask: number): string;
 export function dotsFromMask(mask: number): number[];
-export function translateText(text: string): Cell[];
+export function rawDots(values: Iterable<number>): number[];
 export function cellsFromPayload(detail: unknown): Normalized;
 export function bindingsFor(keymapId: string): Binding[];
 export function matchBinding(event: KeyLike, bindings: readonly Binding[]): Binding | null;
 export function hintForCell(index: number, keymapId: string): string;
+export function isNumpadCode(code: string | undefined): boolean;
+export function numpadCommand(code: string | undefined): Binding | null;
 export function helpText(keymapId: string): string;
 
 export const KEYMAPS: Record<string, { id: string; label: string; plain: string }>;
