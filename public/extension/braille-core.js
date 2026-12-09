@@ -1,12 +1,12 @@
 /**
- * Cœur partagé : tables d’accords BRLTTY, découpage en cellules, raccourcis clavier.
+ * Cœur partagé : cellules braille brutes et raccourcis clavier.
  *
- * Sans cellules fournies par la page, un caractère de la table active devient
- * une cellule. Igel est la table de départ. Espace et saut de ligne restent vides.
+ * Une cellule est un masque des points 1 à 8. Aucune table ne relie
+ * ces points à un caractère, dans un sens ni dans l’autre.
+ * Le texte imprimé, s’il arrive, reste un libellé : il ne devient pas une ligne.
  *
  * Les index (`textIndex`) sont des unités UTF-16, comme `selectionStart`.
  */
-import { parseTextTable } from "./text-table.js";
 
 const D = [0, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80];
 
@@ -30,22 +30,18 @@ export function dotsFromMask(mask) {
   return list;
 }
 
-/** Fichier choisi quand aucun réglage n’en nomme un autre. */
-export const DEFAULT_TABLE_ID = "igel.ttb";
-
 /**
- * @typedef {{ char: string, dots: number[] }} Sign
- * @typedef {{ char: string, dots: number[] }} ChordHit
- * @typedef {{
- *   id: string,
- *   name: string,
- *   byChar: Map<string, number[]>,
- *   signs: Sign[],
- *   resolveChord: (rawDots: number[]) => ChordHit | null,
- * }} CompiledTable
+ * Points 1–8, uniques et triés. Une liste vide n’est pas un code.
+ * @param {Iterable<number>} values
+ * @returns {number[]}
  */
+export function rawDots(values) {
+  const unique = [...new Set(values)].filter((dot) => Number.isInteger(dot) && dot >= 1 && dot <= 8);
+  unique.sort((a, b) => a - b);
+  return unique;
+}
 
-/** Codes physiques Perkins, comme vis-à-vis. La touche A est le point 7. */
+/** Codes physiques Perkins, comme vis-à-vis. La touche A est le point 7. Le pavé 1–8 est le point du même numéro. */
 export const CHORD_DOTS = {
   KeyA: 7,
   KeyS: 3,
@@ -55,137 +51,48 @@ export const CHORD_DOTS = {
   KeyK: 5,
   KeyL: 6,
   Semicolon: 8,
+  Numpad1: 1,
+  Numpad2: 2,
+  Numpad3: 3,
+  Numpad4: 4,
+  Numpad5: 5,
+  Numpad6: 6,
+  Numpad7: 7,
+  Numpad8: 8,
 };
+
+/**
+ * Pavé hors points : 0 espace, 9 effacement, point F4, entrée F1, plus F2, moins F3, étoile suivant, barre précédent.
+ * @param {string | undefined} code
+ * @returns {Binding | null}
+ */
+export function numpadCommand(code) {
+  switch (code) {
+    case "Numpad0":
+      return { key: " ", shift: false, action: "space" };
+    case "Numpad9":
+      return { key: "Backspace", shift: false, action: "backspace" };
+    case "NumpadDecimal":
+    case "NumpadComma":
+      return { key: "F4", shift: false, action: "function", name: "F4" };
+    case "NumpadEnter":
+      return { key: "F1", shift: false, action: "function", name: "F1" };
+    case "NumpadAdd":
+      return { key: "F2", shift: false, action: "function", name: "F2" };
+    case "NumpadSubtract":
+      return { key: "F3", shift: false, action: "function", name: "F3" };
+    case "NumpadMultiply":
+      return { key: "ArrowRight", shift: false, action: "pan-right" };
+    case "NumpadDivide":
+      return { key: "ArrowLeft", shift: false, action: "pan-left" };
+    default:
+      return null;
+  }
+}
 
 /** @param {string} code */
 export function chordDot(code) {
   return Object.prototype.hasOwnProperty.call(CHORD_DOTS, code) ? CHORD_DOTS[code] : null;
-}
-
-/** @type {CompiledTable[]} */
-let catalogs = [];
-let activeId = DEFAULT_TABLE_ID;
-
-/**
- * @param {string} path
- * @param {(path: string) => string} read
- * @returns {CompiledTable}
- */
-function compileTable(path, read) {
-  const parsed = parseTextTable(read(path), path, read);
-  /** @type {Sign[]} */
-  const signs = parsed.entries
-    .filter((entry) => entry.show && entry.dots.length > 0)
-    .map((entry) => ({ dots: entry.dots, char: entry.char }));
-  const signOf = new Map(signs.map((sign) => [sign.char, sign]));
-  /** @type {Map<string, Sign>} */
-  const byKey = new Map();
-  /** @type {Map<string, number[]>} */
-  const byChar = new Map();
-  for (const entry of parsed.entries) {
-    if (entry.show) {
-      if (byChar.has(entry.char)) throw new Error(`Caractère en double : ${entry.char} (${path})`);
-      byChar.set(entry.char, entry.dots);
-    }
-    if (!entry.enter) continue;
-    const sign = signOf.get(entry.char);
-    if (sign) byKey.set(entry.dots.join("-"), sign);
-  }
-  const apostrophe = byChar.get("'");
-  if (apostrophe) {
-    if (!byChar.has("’")) byChar.set("’", apostrophe);
-    if (!byChar.has("‘")) byChar.set("‘", apostrophe);
-  }
-  return {
-    id: path,
-    name: parsed.name,
-    byChar,
-    signs,
-    resolveChord(rawDots) {
-      const unique = [...new Set(rawDots)].filter((dot) => dot >= 1 && dot <= 8).sort((a, b) => a - b);
-      if (unique.length === 0) return null;
-      const found = byKey.get(unique.join("-"));
-      if (!found) return null;
-      return { char: found.char, dots: found.dots };
-    },
-  };
-}
-
-/** @returns {CompiledTable | null} */
-export function activeTable() {
-  return catalogs.find((entry) => entry.id === activeId) || catalogs[0] || null;
-}
-
-/** @param {CompiledTable} table */
-function isIgelFile(table) {
-  return table.id.split("/").pop()?.toLowerCase() === "igel.ttb";
-}
-
-/**
- * @param {Iterable<[string, string]>} pairs
- */
-export function installTableSources(pairs) {
-  const sources = new Map(pairs);
-  const read = (path) => {
-    const source = sources.get(path);
-    if (source === undefined) throw new Error(`Table introuvable : tables/${path}`);
-    return source;
-  };
-  const selectable = [...sources.keys()].filter((path) => path.toLowerCase().endsWith(".ttb"));
-  if (selectable.length === 0) throw new Error("Aucune table .ttb dans tables/");
-  const compiled = selectable.map((path) => compileTable(path, read));
-  const igel = compiled.find(isIgelFile) ?? compiled.find((table) => table.name.toLowerCase() === "igel");
-  const defaultId = (igel ?? compiled[0]).id;
-  compiled.sort((a, b) => {
-    if (a.id === defaultId) return -1;
-    if (b.id === defaultId) return 1;
-    return a.name.localeCompare(b.name, "fr") || a.id.localeCompare(b.id, "fr");
-  });
-  catalogs = compiled;
-  if (!compiled.some((table) => table.id === activeId)) activeId = defaultId;
-}
-
-/** Charge `tables/index.json`, puis chaque fichier qu’il nomme. */
-export async function loadTables() {
-  const indexUrl = new URL("./tables/index.json", import.meta.url);
-  const indexRes = await fetch(indexUrl);
-  if (!indexRes.ok) throw new Error("Liste des tables introuvable");
-  const names = await indexRes.json();
-  if (!Array.isArray(names) || names.some((name) => typeof name !== "string")) {
-    throw new Error("Liste des tables illisible");
-  }
-  /** @type {[string, string][]} */
-  const pairs = [];
-  for (const path of names) {
-    const res = await fetch(new URL(`./tables/${encodeURIComponent(path)}`, import.meta.url));
-    if (!res.ok) throw new Error(`Table introuvable : tables/${path}`);
-    pairs.push([path, await res.text()]);
-  }
-  installTableSources(pairs);
-}
-
-/** @returns {{ id: string, name: string, label: string }[]} */
-export function listTables() {
-  /** @type {Map<string, number>} */
-  const counts = new Map();
-  for (const table of catalogs) counts.set(table.name, (counts.get(table.name) || 0) + 1);
-  return catalogs.map((table) => ({
-    id: table.id,
-    name: table.name,
-    label: (counts.get(table.name) || 0) > 1 ? `${table.name} (${table.id})` : table.name,
-  }));
-}
-
-/** @param {string} id */
-export function setActiveTable(id) {
-  if (!catalogs.some((table) => table.id === id)) return false;
-  activeId = id;
-  return true;
-}
-
-function activeMap() {
-  const table = activeTable();
-  return table ? table.byChar : new Map();
 }
 
 const KINDS = new Set(["char", "cap", "num", "space", "break", "raw", "unknown"]);
@@ -198,45 +105,6 @@ const KINDS = new Set(["char", "cap", "num", "space", "break", "raw", "unknown"]
 /** @param {number} mask @param {string} label @param {number} textIndex @param {CellKind} kind @returns {Cell} */
 function cell(mask, label, textIndex, kind) {
   return { mask: mask & 0xff, unicode: unicodeFromMask(mask), label, textIndex, kind };
-}
-
-/**
- * @param {string} text
- * @returns {Cell[]}
- */
-export function translateText(text) {
-  const src = String(text ?? "").slice(0, 8000);
-  /** @type {Cell[]} */
-  const out = [];
-  for (let i = 0; i < src.length; ) {
-    const cp = src.codePointAt(i);
-    if (cp == null) break;
-    const ch = String.fromCodePoint(cp);
-    if (ch === "\r") {
-      i += ch.length;
-      continue;
-    }
-    if (ch === "\n") {
-      out.push(cell(0, "↵", i, "break"));
-      i += ch.length;
-      continue;
-    }
-    if (ch === " " || ch === "\t") {
-      out.push(cell(0, "␣", i, "space"));
-      i += ch.length;
-      continue;
-    }
-    if (cp >= 0x2800 && cp <= 0x28ff) {
-      out.push(cell(cp - 0x2800, "", i, "raw"));
-      i += ch.length;
-      continue;
-    }
-    const found = activeMap().get(ch);
-    if (found) out.push(cell(dots(...found), ch, i, "char"));
-    else out.push(cell(0, ch, i, "unknown"));
-    i += ch.length;
-  }
-  return out;
 }
 
 /**
@@ -253,9 +121,8 @@ function normalizeCell(raw) {
     if (cp >= 0x2800 && cp <= 0x28ff) mask = cp - 0x2800;
   }
   const kind = typeof obj.kind === "string" && KINDS.has(obj.kind) ? /** @type {CellKind} */ (obj.kind) : "raw";
-  const label = typeof obj.label === "string" ? obj.label : "";
   const textIndex = Number.isInteger(obj.textIndex) ? /** @type {number} */ (obj.textIndex) : -1;
-  return cell(mask, label, textIndex, kind);
+  return cell(mask, "", textIndex, kind);
 }
 
 /**
@@ -264,10 +131,9 @@ function normalizeCell(raw) {
  * @param {unknown} textIndexes
  * @returns {Cell[]}
  */
-function cellsFromBraille(braille, labels, textIndexes) {
+function cellsFromBraille(braille, textIndexes) {
   /** @type {Cell[]} */
   const out = [];
-  const labelList = Array.isArray(labels) ? labels : null;
   const indexList = Array.isArray(textIndexes) ? textIndexes : null;
   for (let i = 0; i < braille.length; i++) {
     const cp = braille.codePointAt(i) ?? 0;
@@ -276,9 +142,8 @@ function cellsFromBraille(braille, labels, textIndexes) {
       continue;
     }
     if (cp < 0x2800 || cp > 0x28ff) continue;
-    const label = labelList && typeof labelList[out.length] === "string" ? labelList[out.length] : "";
     const textIndex = indexList && Number.isInteger(indexList[out.length]) ? indexList[out.length] : out.length;
-    out.push(cell(cp - 0x2800, label, textIndex, "raw"));
+    out.push(cell(cp - 0x2800, "", textIndex, "raw"));
   }
   return out;
 }
@@ -303,12 +168,10 @@ export function cellsFromPayload(detail) {
   let cells = [];
   let text = typeof d.text === "string" ? d.text.slice(0, 8000) : "";
 
-  if (Array.isArray(d.cells) && d.cells.length) {
+  if (Array.isArray(d.cells)) {
     cells = d.cells.map(normalizeCell);
   } else if (typeof d.braille === "string" && d.braille.length) {
-    cells = cellsFromBraille(d.braille, d.labels, d.textIndexes);
-  } else {
-    cells = translateText(text);
+    cells = cellsFromBraille(d.braille, d.textIndexes);
   }
 
   if (cursor != null && text && cursor > text.length) cursor = text.length;
@@ -331,7 +194,6 @@ export const DEFAULT_SETTINGS = {
   renderMode: "visavis",
   keyboard: false,
   keymap: "azerty",
-  table: DEFAULT_TABLE_ID,
   encodeMode: "release",
   tempo: 0,
   followFocus: true,
@@ -341,7 +203,7 @@ export const DEFAULT_SETTINGS = {
 /**
  * Huit boutons principaux, ordre physique d’une machine Perkins
  * sur un clavier US ANSI : `a s d f j k l ;`.
- * Point 7 (a) et point 8 (;) complètent l’accord. Les signes viennent de la table.
+ * Point 7 (a) et point 8 (;) complètent l’accord. L’accord reste la liste des points.
  * @type {readonly { key: string, dot: number }[]}
  */
 export const DOT_KEYS = [
@@ -427,11 +289,12 @@ export function hintForCell(index, keymapId) {
   return "";
 }
 
-/** @param {string} keymapId */
-export function helpText(keymapId) {
-  const map = KEYMAPS[keymapId] || KEYMAPS.azerty;
-  const dots = DOT_KEYS.map((entry) => entry.key).join(" ");
-  const points = DOT_KEYS.map((entry) => String(entry.dot)).join(" ");
-  const routing = routingPlain(keymapId).split("").join(" ");
-  return `Points (US ANSI) : ${dots} → ${points}. L’accord suit le mode d’écriture. Flèches : panoramique. Début / Fin, Espace, Effacement, F1–F4. Routage ${map.label} : ${routing}. Maj : fenêtre suivante. Échap coupe le mapping.`;
+/** Vrai pour Numpad0 … NumpadEnter. Le pavé est réservé à Plage. */
+export function isNumpadCode(code) {
+  return typeof code === "string" && code.startsWith("Numpad");
+}
+
+/** @param {string} _keymapId */
+export function helpText(_keymapId) {
+  return "Seul le pavé numérique sert à Plage. 1 à 8 : points. 0 : espace. 9 : effacement. Point : F4. Entrée : F1. Plus : F2. Moins : F3. Étoile : suivant. Barre : précédent. Échap coupe le mapping. Les autres touches restent à la page.";
 }

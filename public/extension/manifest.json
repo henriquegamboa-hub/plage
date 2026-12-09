@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Plage braille",
   "version": "1.0.0",
-  "description": "Panneau latéral qui simule une plage braille pour tester des applications web (vis-à-vis).",
-  "permissions": ["sidePanel", "storage"],
+  "description": "Panneau latéral qui simule une plage braille WebHID pour tester des applications web (vis-à-vis).",
+  "permissions": ["sidePanel", "storage", "scripting"],
   "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js",
@@ -28,7 +28,7 @@
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["page-bridge.js"],
+      "js": ["hid-device.js"],
       "world": "MAIN",
       "run_at": "document_start"
     },
