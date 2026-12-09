@@ -16,168 +16,117 @@ Le script de contenu est injecté sur toutes les pages `http` et `https`. Les pa
 
 ## Utilisation
 
-- **Préc. / Suiv.** décalent la fenêtre d’une longueur de plage (pan left / pan right).
-- **Début / Fin** amènent la fenêtre au début ou à la fin du texte, et envoient l’action correspondante à la page.
+- **Préc. / Suiv.** envoient panoramique gauche / droite. Sur une ligne HID, la page redécoupe la fenêtre et renvoie les cellules. Sans HID, le panneau décale lui-même.
+- **Début / Fin** envoient l’action correspondante. Sur une ligne HID, la page ramène la fenêtre au début ou à la fin.
 - **Mode** : les quatre modes de vis-à-vis. **Tempo d’appui** n’apparaît qu’en « encodage quand on appuie » (immédiat, 1/10 s, 1/2 s, 1 s). Le relâchement groupe les touches écartées de moins de 100 ms, sans réglage.
-- Les **huit boutons** composent l’accord selon le mode. En **interrupteurs au bouton**, un appui allume ou éteint le point et **Encoder** envoie le code. Dans les trois autres modes, on maintient les points puis on les relâche, comme au clavier.
-- Dans le panneau, les codes physiques `KeyA` `KeyS` `KeyD` `KeyF` `KeyJ` `KeyK` `KeyL` `Semicolon` (`a s d f j k l ;` sur un clavier US ANSI) composent l’accord selon le mode. Le **mapping clavier** étend ces touches à la page, quand le panneau n’a pas le focus et que le focus n’est pas dans un champ de texte. **Échap** coupe ce mapping.
-- La rangée de **boutons de routage** (un sous chaque cellule, ici au-dessus des points) place le curseur. Quand le mapping est actif, ces boutons portent les raccourcis (`qwertyuiopgh`, puis `QWERTYUIOPGH` en QWERTY). Ce n’est pas le texte reçu.
-- **Codes**, sous la ligne, résume les points reçus. **Messages** liste qui envoie quoi : `←` entre dans la plage (`page` vient de `BrailleDisplay.update`, `suivi` du focus), `→` part vers la page. Dans la console de la page, filtre `plage`.
+- Les **huit boutons** composent l’accord selon le mode, au pointeur. En **interrupteurs au bouton**, un appui allume ou éteint le point et **Encoder** envoie le code. Dans les trois autres modes, on maintient les points puis on les relâche. Les lettres `a s d f j k l ;` étiquettent ces boutons. Ce ne sont pas des raccourcis.
+- Le **pavé numérique**, quand le mapping est actif, envoie les mêmes rapports HID que ces boutons. 1 à 8 composent l’accord, 0 est l’espace, 9 l’effacement, le point (ou la virgule) F4, Entrée F1, Plus F2, Moins F3, l’étoile le panoramique droit, la barre le panoramique gauche. L’accord part au relâchement. **Échap** coupe le mapping. Les autres touches restent à la page. Le pavé est pris même dans un champ de texte.
+- La rangée de **boutons de routage** (un sous chaque cellule, ici au-dessus des points) place le curseur. Ce n’est pas le texte reçu.
+- **Codes**, sous la ligne, résume les points reçus. **Messages** liste qui envoie quoi : `←` entre dans la plage (`hid` vient d’un `sendReport`, `suivi` du focus), `→` part vers la page. Dans la console de la page, filtre `plage`.
 - **F1–F4**, **Espace** et **Effacer** envoient une action, sans effet local autre que le retour visuel.
 - **Cellules** : 8 à 80, raccourcis 20 et 40. Défaut : 20.
 - **Rendu** : Vis-à-vis (points), Unicode (U+2800–U+28FF, le même masque), ou Points seuls.
 - **Suivre le focus** : si la page n’envoie pas de mise à jour, la plage retient le texte du champ focalisé. Ce texte ne devient pas des cellules.
-- **WebHID** : la page voit un périphérique « Plage braille » déjà autorisé. L’espace, l’effacement, le routage, Début et Fin peuvent écrire dans le focus. Un insert ne porte que le masque des points, dans l’octet 1. Un `preventDefault` sur l’action ou sur `inputreport` laisse la page s’en charger.
-- **Mapping clavier** : quand il est actif, une pastille ambre « Clavier actif » s’allume et le pourtour du panneau passe à l’ambre. Il sert quand le focus est dans la page, hors d’un champ de texte. Dans le panneau, les accords au clavier marchent sans cette pastille. **Échap** coupe le mapping. Les raccourcis du navigateur (Ctrl/Alt/Cmd) ne sont pas interceptés.
+- **WebHID** : la page voit un périphérique « Plage braille » déjà autorisé, au format braille HID (page `0x41`). Elle envoie les cellules avec `sendReport`. Les touches reviennent en `inputreport`. Un `preventDefault` sur `inputreport` laisse la page s’en charger. Sinon, espace, effacement, routage, Début et Fin écrivent dans le focus. Un accord de points n’écrit pas de caractère. Un clic sur « Plage connectée » ou « Plage absente », dans vis-à-vis, peut autoriser un vrai afficheur : le sélecteur Chrome passe avant le simulateur.
+- **Mapping clavier** : quand il est actif, une pastille ambre « Clavier actif » s’allume et le pourtour du panneau passe à l’ambre. Il capture le pavé numérique dans la page et dans le panneau. **Échap** coupe le mapping. Les raccourcis du navigateur (Ctrl/Alt/Cmd) ne sont pas interceptés.
 
-### Huit boutons (US ANSI)
+### Pavé numérique
 
-Ces touches sont fixes : ce sont les codes physiques d’un clavier US ANSI (`KeyA` … `Semicolon`), pas les caractères produits par une disposition AZERTY. Le préréglage AZERTY ou QWERTY ne change que les lettres de routage.
+Le mapping ne réserve que le pavé. Chaque touche devient le rapport d’entrée HID décrit plus bas, le même qu’un appui sur le bouton correspondant. Les lettres, les flèches et le reste du clavier restent à la page.
 
-| Touche | Point |
-| --- | --- |
-| `a` | 7 |
-| `s` | 3 |
-| `d` | 2 |
-| `f` | 1 |
-| `j` | 4 |
-| `k` | 5 |
-| `l` | 6 |
-| `;` | 8 |
+| Touche du pavé | Geste                | Usage HID        |
+| -------------- | -------------------- | ---------------- |
+| 1 à 8          | Points de l’accord   | `0x201`–`0x208`  |
+| 0              | Espace               | `0x209`          |
+| 9              | Effacement           | clavier `0x2A`   |
+| `.` ou `,`     | F4                   | clavier `0x3D`   |
+| Entrée         | F1                   | clavier `0x3A`   |
+| `+`            | F2                   | clavier `0x3B`   |
+| `−`            | F3                   | clavier `0x3C`   |
+| `*`            | Panoramique droit    | `0x21B`          |
+| `/`            | Panoramique gauche   | `0x21A`          |
 
-### Reste du mapping
-
-| Touche | Action |
-| --- | --- |
-| Flèche gauche / droite | Panoramique |
-| Début / Fin | Début / fin de la fenêtre |
-| Espace | `space` |
-| Retour arrière | `backspace` |
-| F1 F2 F3 F4 | `function` (`key`: `"F1"` …) |
-| Autres lettres du préréglage | Routage des cellules, dans l’ordre, en sautant `a s d f j k l ;` |
-| Maj + la même lettre | Routage de la fenêtre suivante |
-
-Le préréglage **AZERTY** part de `a z e r t y u i o p q s d f g h j k l m`, le préréglage **QWERTY** de `q w e r t y u i o p a s d f g h j k l ;`. Ce sont les caractères produits (`event.key`). Les huit touches des points ne servent jamais au routage. Les lettres de routage restantes s’affichent sur les cellules tant que le mapping est actif.
-
-Le mapping est aussi actif **dans la page** (pas seulement quand le panneau a le focus), pour pouvoir piloter la plage tout en regardant l’application. Il ne prend pas les touches d’un champ de texte, d’une zone de saisie ou d’un contenu éditable.
+Le moment de l’envoi suit le mode d’écriture. Le rapport porte alors tous les points de l’accord, puis un second rapport où tout est relâché. Une commande (espace, effacement, F1–F4, panoramique) part dès l’appui, pas dans l’accord.
 
 ## Protocole
 
-Deux événements, dans les deux sens. Le script `page-bridge.js` (monde MAIN) expose aussi `window.BrailleDisplay`.
+La page et la plage ne parlent que WebHID, page d’usage braille `0x41`. Changer le simulateur pour un vrai afficheur ne demande pas d’autre code : `getDevices`, `sendReport`, `inputreport`.
+
+La page envoie la fenêtre visible, pas le document. Elle garde le défilement, le curseur et, dans vis-à-vis, la traduction par table. L’afficheur montre le dernier rapport de sortie.
 
 ### La page envoie les cellules
 
 ```js
-window.BrailleDisplay.update({
-  cells: [{ dots: [1, 2], textIndex: 0 }],
-  cursor: 1,
-  cursorKind: "cell",
-  source: "vis-a-vis",
-});
-```
-
-Équivalents :
-
-```js
-window.dispatchEvent(new CustomEvent("braille-display-update", {
-  detail: { cells: [{ dots: [1, 2] }], cursor: 1, cursorKind: "cell", source: "vis-a-vis" },
-}));
-
-window.postMessage({
-  type: "braille-display-update",
-  detail: { cells: [{ dots: [1, 2] }], cursor: 1, cursorKind: "cell" },
-}, "*");
-```
-
-Champs utiles de `detail` :
-
-| Champ | Rôle |
-| --- | --- |
-| `cells` | Cellules brutes. Prioritaire. Un tableau vide efface la ligne. |
-| `braille` | Chaîne Unicode U+2800–U+28FF. Chaque caractère est déjà un masque de points. Utilisé seulement si `cells` est absent. |
-| `text` | Texte imprimé, affiché sous la ligne. Il ne devient jamais des cellules. |
-| `cursor` | Index du curseur. |
-| `cursorKind` | `"text"` (défaut) ou `"cell"` (index absolu dans `cells`). |
-| `source` | Nom affiché, par ex. `"vis-a-vis"`. |
-| `authoritative` | `true` par défaut. Suspend le suivi du focus. Mettre `false` pour laisser le focus continuer à signaler son texte. |
-
-### La plage envoie une action
-
-```js
-const stop = window.BrailleDisplay.onAction((detail) => {
-  console.log(detail.action, detail);
-});
-
-window.addEventListener("braille-display-action", (event) => {
-  const { action, cell, textIndex, key } = event.detail;
-});
-```
-
-`detail` :
-
-| Champ | Rôle |
-| --- | --- |
-| `action` | `insert`, `dot`, `pan-left`, `pan-right`, `home`, `end`, `routing`, `space`, `backspace`, `function` |
-| `cell` | Index dans la fenêtre visible (0 = cellule de gauche), ou `null` |
-| `absoluteCell` | Index dans toute la ligne |
-| `textIndex` | Index UTF-16 dans `text`, ou `null` (cellule vide en fin de ligne) |
-| `key` | `"a"` … `";"` pour un point, `"F1"` … `"F4"` pour une fonction, sinon `null` |
-| `dot` | Point 1–8 pour l’action `dot`, sinon `null` |
-| `text` | Toujours `null`. Plage n’envoie pas de caractère. |
-| `offset`, `cellCount` | Fenêtre après l’action |
-| `source` | `"button"`, `"keyboard"` ou `"chord"` |
-| `dots` | Points 1–8 de l’accord pour `insert` (`[1, 2]`), ou de la cellule routée |
-| `edge` | `true` si le panoramique n’a pas pu avancer |
-
-Le panoramique est appliqué par la plage (elle découpe la ligne). L’événement est quand même émis, pour qu’une application qui gère elle-même sa fenêtre puisse réagir. Un `braille-display-update` suivant remplace le tampon.
-
-`braille-display-action` est annulable. `preventDefault()` empêche l’écriture dans le focus : la page applique alors l’action elle-même.
-
-### Périphérique WebHID simulé
-
-Chrome n’ajoute pas un appareil fictif au sélecteur USB. Le script `hid-device.js` (monde de la page, avant les scripts du site) remplace `navigator.hid`. `getDevices()` et `requestDevice()` renvoient la plage quand le filtre correspond, ou quand aucun filtre n’est donné. Un filtre qui vise un autre vendeur laisse passer le WebHID réel.
-
-| Champ | Valeur |
-| --- | --- |
-| Nom | Plage braille |
-| `vendorId` | `0x1209` |
-| `productId` | `0x0001` |
-| Usage page | `0x41` (braille), usage `0x01` |
-| Rapport | entrée, id `1` |
-
-```js
 const devices = await navigator.hid.getDevices();
-const plage = devices.find((device) => device.productName === "Plage braille");
+const plage = devices.find((device) =>
+  device.collections.some((collection) => collection.usagePage === 0x41),
+);
+await plage.open();
+// bit 0 = point 1 … bit 7 = point 8. Une cellule vide vaut 0.
+await plage.sendReport(1, new Uint8Array([0x01, 0x00, 0x03]));
+```
+
+Le nombre d’octets est le nombre de cellules du rapport de sortie (usage `0x03`, 8 points, ou `0x04`, 6 points). Pour le simulateur, ce nombre est le réglage **Cellules** du panneau (8 à 80, défaut 20).
+
+### La plage envoie les touches
+
+```js
 plage.addEventListener("inputreport", (event) => {
-  const action = event.data.getUint8(0);
-  const text = new TextDecoder().decode(
-    new Uint8Array(event.data.buffer, event.data.byteOffset + 4, event.data.byteLength - 4),
-  );
-  event.preventDefault(); // la page agit elle-même ; sinon espace et effacement touchent le focus
+  event.preventDefault();
 });
 ```
 
-Octets du rapport : `0` action (`1` insert, `2` space, `3` backspace, `4` routing, `5` pan-left, `6` pan-right, `7` home, `8` end, `9` function, `10` dot), `1` masque des points pour `insert` (bit 0 = point 1), ou point, numéro de fonction ou cellule, `2-3` `textIndex` UTF-16 (poids faible d’abord, `0xFFFF` si absent), puis un espace UTF-8 pour `space` seulement.
+Rapport d’entrée, id `1`, bits de poids faible d’abord :
 
-Sans `preventDefault`, espace, effacement, routage, Début et Fin touchent le focus : champ `text`, `textarea`, ou `contenteditable`. Un insert ne écrit pas de caractère. Un mot de passe n’est jamais modifié. Si le clic sur le panneau a quitté la page, le dernier champ éditable est repris. Les points, le panoramique et F1–F4 restent des rapports, sans changer le texte.
+| Bits  | Usage                                                                                  |
+| ----- | -------------------------------------------------------------------------------------- |
+| 0–7   | Points 1–8, usages `0x201`–`0x208`                                                     |
+| 8     | Espace `0x209` (espace gauche `0x20A` et droit `0x20B` aussi)                          |
+| 9     | Panoramique gauche `0x21A`                                                             |
+| 10    | Panoramique droite `0x21B`                                                             |
+| 11–17 | Page clavier `0x07` : effacement `0x2A`, début `0x4A`, fin `0x4D`, F1–F4 `0x3A`–`0x3D` |
+| 18…   | Routage `0x100`, un bit par cellule, 0 = cellule de gauche                             |
 
-Dans vis-à-vis, la plage affiche les points du champ **braille**. Elle ne transcrit pas le champ clavier. Les accords et les autres actions de la plage ne partent que vers un onglet vis-à-vis, jamais vers une autre page. En mode **Simulateur** seulement, un accord entre dans le champ braille comme liste de points (`1-2-4`), sans passer par une table. `insert`, `space`, `backspace`, le routage, Début et Fin appellent `preventDefault`, donc ils ne s’écrivent pas dans le champ clavier. Les quatre autres modes gardent la saisie braille au clavier de l’ordinateur et ignorent la plage.
+Un geste fini envoie cet état, puis un rapport où tout est relâché. Les points s’accumulent tant que l’ensemble grandit. L’accord part au relâchement, ou au premier point retiré. Les commandes partent sur le front montant, pas dans l’accord. L’espace n’est pas mêlé aux points.
 
-### Cellule (`cells[]`)
+Le pavé numérique, mapping actif, écrit ces mêmes bits. 1 à 8 sont les points, 0 l’espace, 9 l’effacement `0x2A`, le point ou la virgule F4, Entrée F1, Plus F2, Moins F3, l’étoile le panoramique droit, la barre le panoramique gauche.
+
+`preventDefault` sur `inputreport` empêche l’écriture dans le focus. Sans lui, espace, effacement, routage, Début et Fin touchent le champ `text`, le `textarea` ou le `contenteditable`. Un accord n’écrit pas de caractère. Un mot de passe n’est jamais modifié. Si le clic sur le panneau a quitté la page, le dernier champ éditable est repris.
+
+Le routage porte l’index dans la fenêtre, pas dans le document. Début, fin et panoramique demandent à la page de renvoyer une nouvelle fenêtre.
+
+### Périphérique simulé
+
+Chrome n’ajoute pas un appareil fictif au sélecteur USB. `hid-device.js` (monde de la page) remplace `navigator.hid`. `getDevices()` ajoute la plage aux appareils déjà autorisés. `requestDevice({ filters: [{ usagePage: 0x41 }] })` ouvre d’abord le sélecteur réel. S’il est annulé, la promesse rend quand même le simulateur. Un filtre qui vise un autre vendeur laisse passer le WebHID réel.
+
+Si un vrai afficheur et le simulateur sont tous les deux présents, vis-à-vis prend le vrai.
+
+| Champ       | Valeur                         |
+| ----------- | ------------------------------ |
+| Nom         | Plage braille                  |
+| `vendorId`  | `0x1209`                       |
+| `productId` | `0x0001`                       |
+| Usage page  | `0x41` (braille), usage `0x01` |
+| Rapports    | entrée et sortie, id `1`       |
+
+Les bits sont lus en profondeur d’abord : les items du parent, puis ceux des enfants, pour le même `reportId`. Le simulateur est plat. Un descripteur qui place d’autres items sur le parent après une collection enfant se décale.
+
+Dans vis-à-vis, la plage affiche la fenêtre du champ braille. L’envoi du clavier verrouille cette fenêtre sur le message traduit : les éditions suivantes du champ braille ne la remplacent pas, jusqu’au prochain envoi du clavier. Ce verrou est dans la page. Les accords ne partent que vers un onglet vis-à-vis. En mode **Simulateur** seulement, un accord est traduit avec la table choisie. Un accord inconnu est refusé. Les écritures de la plage ne sont pas renvoyées, donc la ligne affichée ne change pas. Les quatre autres modes gardent la saisie au clavier de l’ordinateur. F1 envoie le champ braille, dans tous les modes.
+
+### Cellule
 
 ```js
 {
   dots: [1, 2, 5],     // ou mask: 0x13, bit 0 = point 1 … bit 7 = point 8
-  textIndex: 0,
   kind: "raw"          // char | cap | num | space | break | raw | unknown
 }
 ```
 
-Un libellé de caractère, s’il est envoyé, est ignoré. Le mode Unicode affiche U+2800 plus le masque : c’est le même code, pas une traduction.
+Sur le fil HID, seule la valeur du masque compte. Les points 7 et 8 sont des données : le simulateur n’y grave pas un curseur. Le suivi du focus, pour une page qui n’envoie rien, peut encore montrer un texte sans cellules. Ce texte ne devient pas une ligne braille.
 
 ## Adapter le rendu à vis-à-vis
 
-Le mode **Vis-à-vis** est le défaut : matrice 2×4 (points 1–8, 7 et 8 réservés au curseur).
+Le mode **Vis-à-vis** est le défaut : matrice 2×4, points 1 à 8.
 
 Dans la console du panneau, ou en haut de `sidepanel.js` :
 
@@ -203,21 +152,20 @@ Le CSS se pilote sans toucher au balisage. Variables dans `sidepanel.css` :
 
 Sélecteurs stables : `.col[data-kind="char"|"cap"|"num"|"space"|"break"|"raw"|"unknown"]`, `.dot[data-dot="1"]`, `.dot.on`, `.glyph`, `.label`, `.line[data-render="visavis"|"unicode"|"dots"]`.
 
-Le curseur allume les points 7 et 8 (style NVDA) en plus d’un fond. `showCursorPins` dans les réglages stockés (`chrome.storage.local`, clé `settings`) permet de les couper.
+Hors d’une ligne HID, le curseur peut allumer les points 7 et 8 (style NVDA) en plus d’un fond. `showCursorPins` dans les réglages stockés (`chrome.storage.local`, clé `settings`) permet de les couper. Une ligne reçue en HID affiche les octets tels quels : ces points y sont des données.
 
 ## Fichiers
 
-| Fichier | Rôle |
-| --- | --- |
-| `manifest.json` | Manifest V3, side panel, scripts de contenu |
-| `background.js` | Service worker, relais, mémoire de la dernière ligne par onglet |
-| `sidepanel.html` / `.css` / `.js` | La plage |
-| `braille-core.js` | Cellules brutes, raccourcis, normalisation du protocole |
-| `chord-input.js` | Quatre modes d’écriture |
-| `hid-device.js` | Périphérique WebHID simulé, écriture dans le focus |
-| `page-bridge.js` | Monde de la page : `BrailleDisplay` et les événements |
-| `content.js` | Focus, mapping clavier, accords, passage des messages |
-| `icons/` | Icône de la barre d’outils |
+| Fichier                           | Rôle                                                            |
+| --------------------------------- | --------------------------------------------------------------- |
+| `manifest.json`                   | Manifest V3, side panel, scripts de contenu                     |
+| `background.js`                   | Service worker, relais, mémoire de la dernière ligne par onglet |
+| `sidepanel.html` / `.css` / `.js` | La plage                                                        |
+| `braille-core.js`                 | Cellules brutes, raccourcis, normalisation du protocole         |
+| `chord-input.js`                  | Quatre modes d’écriture                                         |
+| `hid-device.js`                   | Périphérique WebHID braille simulé, écriture dans le focus      |
+| `content.js`                      | Focus, mapping clavier, rapports HID, passage des messages      |
+| `icons/`                          | Icône de la barre d’outils                                      |
 
 ## Permissions
 

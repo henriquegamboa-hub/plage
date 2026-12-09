@@ -2,18 +2,22 @@
  * Périphérique WebHID simulé « Plage braille ».
  *
  * Le navigateur ne peut pas inscrire un faux appareil dans le sélecteur USB.
- * Ce script, dans le monde de la page, remplace navigator.hid : getDevices et
- * requestDevice exposent la plage. Chaque action devient un inputreport.
- * Sauf preventDefault, le rapport est écrit dans le focus éditable.
+ * Ce script, dans le monde de la page, remplace navigator.hid. getDevices
+ * ajoute la plage aux appareils déjà autorisés. requestDevice ouvre d’abord
+ * le sélecteur réel : un afficheur braille choisi là est celui que la page
+ * utilise. Sinon, la promesse rend la plage simulée.
  *
- * Rapport d'entrée, id 1 :
- *   octet 0  action (1 insert, 2 space, 3 backspace, 4 routing,
- *            5 pan-left, 6 pan-right, 7 home, 8 end, 9 function, 10 dot)
- *   octet 1  masque des points pour insert (bit 0 = point 1 … bit 7 = point 8),
- *            point pour dot, numéro de touche F, ou cellule de routage
- *   octet 2  textIndex, poids faible (0xFFFF = absent)
- *   octet 3  textIndex, poids fort
- *   suite    un espace UTF-8 pour space. insert n’ajoute pas de caractère.
+ * Le rapport est celui du braille HID (page 0x41), plat sur la collection
+ * racine. Sortie, id 1 : une cellule par octet, bit 0 = point 1 … bit 7 =
+ * point 8. Entrée, id 1, bit de poids faible d’abord :
+ *   8 bits  points 0x201–0x208
+ *   1 bit   espace 0x209
+ *   1 bit   panoramique gauche 0x21A, droite 0x21B
+ *   7 bits  page clavier 0x07 : effacement 0x2A, début 0x4A, fin 0x4D, F1–F4
+ *   N bits  routage 0x100, un par cellule
+ * Un geste fini envoie l’état appuyé, puis un rapport tout relâché.
+ * Sauf preventDefault, espace, effacement, début, fin et routage écrivent
+ * dans le focus. Un accord de points n’insère pas de caractère.
  */
 (function () {
   if (globalThis.PlageHID) return;
@@ -23,30 +27,84 @@
   const USAGE_PAGE = 0x41;
   const USAGE = 0x01;
   const REPORT_ID = 1;
-  const NO_INDEX = 0xffff;
-
-  const ACTION_CODE = {
-    insert: 1,
-    space: 2,
-    backspace: 3,
-    routing: 4,
-    "pan-left": 5,
-    "pan-right": 6,
-    home: 7,
-    end: 8,
-    function: 9,
-    dot: 10,
-  };
-
-  const CODE_ACTION = [];
-  for (const name of Object.keys(ACTION_CODE)) CODE_ACTION[ACTION_CODE[name]] = name;
+  const KEYBOARD_PAGE = 0x07;
 
   const TEXT_TYPES = new Set(["", "text", "search", "email", "url", "tel"]);
 
   const native = navigator.hid;
   let granted = true;
+  let cellCount = 20;
   let lastEditable = null;
   let savedRange = null;
+
+  function pack(page, id) {
+    return ((page & 0xffff) << 16) | (id & 0xffff);
+  }
+
+  function buildCollections(count) {
+    const braille = (id) => pack(USAGE_PAGE, id);
+    const key = (id) => pack(KEYBOARD_PAGE, id);
+    const button = (usages, range) => ({
+      isAbsolute: true,
+      isArray: false,
+      isRange: range,
+      reportSize: 1,
+      reportCount: usages.length,
+      usages: range ? [] : usages,
+      usageMinimum: range ? usages[0] : 0,
+      usageMaximum: range ? usages[usages.length - 1] : 0,
+      logicalMinimum: 0,
+      logicalMaximum: 1,
+    });
+    const dots = [];
+    for (let dot = 0x201; dot <= 0x208; dot += 1) dots.push(braille(dot));
+    return [
+      {
+        usagePage: USAGE_PAGE,
+        usage: USAGE,
+        type: 1,
+        children: [],
+        inputReports: [
+          {
+            reportId: REPORT_ID,
+            items: [
+              button(dots, true),
+              button([braille(0x209)], false),
+              button([braille(0x21a), braille(0x21b)], false),
+              button(
+                [key(0x2a), key(0x4a), key(0x4d), key(0x3a), key(0x3b), key(0x3c), key(0x3d)],
+                false,
+              ),
+              button(
+                Array.from({ length: count }, () => braille(0x100)),
+                false,
+              ),
+            ],
+          },
+        ],
+        outputReports: [
+          {
+            reportId: REPORT_ID,
+            items: [
+              {
+                isAbsolute: true,
+                isArray: false,
+                isRange: false,
+                reportSize: 8,
+                reportCount: count,
+                usages: [braille(0x03)],
+                usageMinimum: 0,
+                usageMaximum: 0,
+                logicalMinimum: 0,
+                logicalMaximum: 255,
+              },
+            ],
+          },
+        ],
+        featureReports: [],
+      },
+    ];
+  }
 
   function filtersWantUs(filters) {
     if (!Array.isArray(filters) || filters.length === 0) return true;
@@ -67,6 +125,15 @@
     if (target[slot]) target.addEventListener(eventName, target[slot]);
   }
 
+  function bytesOf(data) {
+    if (data instanceof DataView)
+      return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    if (data instanceof ArrayBuffer) return new Uint8Array(data);
+    if (ArrayBuffer.isView(data))
+      return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    return new Uint8Array();
+  }
+
   class PlageDevice extends EventTarget {
     constructor() {
       super();
@@ -74,17 +141,7 @@
       this.vendorId = VENDOR_ID;
       this.productId = PRODUCT_ID;
       this.productName = "Plage braille";
-      this.collections = [
-        {
-          usagePage: USAGE_PAGE,
-          usage: USAGE,
-          type: 1,
-          children: [],
-          inputReports: [{ reportId: REPORT_ID, items: [] }],
-          outputReports: [],
-          featureReports: [],
-        },
-      ];
+      this.collections = buildCollections(cellCount);
       this._oninputreport = null;
     }
 
@@ -105,7 +162,17 @@
       return Promise.resolve();
     }
 
-    sendReport() {
+    sendReport(_reportId, data) {
+      const raw = bytesOf(data);
+      const cells = [];
+      for (let index = 0; index < cellCount; index += 1) {
+        cells.push(index < raw.length ? raw[index] & 0xff : 0);
+      }
+      try {
+        window.postMessage({ source: "plage-braille-page", type: "hid-output", cells }, "*");
+      } catch {
+        /* cellules non clonables */
+      }
       return Promise.resolve();
     }
 
@@ -141,13 +208,23 @@
 
     requestDevice(options) {
       const filters = options && options.filters;
-      if (filtersWantUs(filters)) {
-        granted = true;
-        device.opened = true;
-        return Promise.resolve([device]);
+      if (!filtersWantUs(filters)) {
+        if (native && native.requestDevice) return native.requestDevice(options);
+        return Promise.resolve([]);
       }
-      if (native && native.requestDevice) return native.requestDevice(options);
-      return Promise.resolve([]);
+      if (native && native.requestDevice) {
+        return native.requestDevice(options).then(
+          (list) => (list && list.length ? list : granted ? [device] : []),
+          (error) => {
+            const name = error && error.name;
+            if ((name === "NotFoundError" || name === "AbortError") && granted) return [device];
+            throw error;
+          },
+        );
+      }
+      granted = true;
+      device.opened = true;
+      return Promise.resolve([device]);
     }
 
     get onconnect() {
@@ -176,6 +253,20 @@
     return event;
   }
 
+  function emptyButtons() {
+    return {
+      dots: 0,
+      space: false,
+      panLeft: false,
+      panRight: false,
+      backspace: false,
+      home: false,
+      end: false,
+      fn: 0,
+      router: -1,
+    };
+  }
+
   function dotMask(values) {
     let mask = 0;
     if (!Array.isArray(values)) return 0;
@@ -185,33 +276,70 @@
     return mask & 0xff;
   }
 
-  function auxByte(detail) {
-    if (!detail) return 0;
-    if (detail.action === "insert") return dotMask(detail.dots);
-    if (detail.action === "dot" && Number.isInteger(detail.dot)) return detail.dot & 0xff;
-    if (detail.action === "function" && typeof detail.key === "string") {
-      const n = Number(detail.key.replace(/^F/i, ""));
-      if (Number.isInteger(n)) return n & 0xff;
+  function buttonsFromDetail(detail) {
+    const action = detail && detail.action;
+    if (!action || action === "dot") return null;
+    const buttons = emptyButtons();
+    if (action === "insert") {
+      buttons.dots = dotMask(detail.dots);
+      return buttons;
     }
-    if (detail.action === "routing" && Number.isInteger(detail.cell)) return detail.cell & 0xff;
-    return 0;
+    if (action === "space") {
+      buttons.space = true;
+      return buttons;
+    }
+    if (action === "backspace") {
+      buttons.backspace = true;
+      return buttons;
+    }
+    if (action === "home") {
+      buttons.home = true;
+      return buttons;
+    }
+    if (action === "end") {
+      buttons.end = true;
+      return buttons;
+    }
+    if (action === "pan-left") {
+      buttons.panLeft = true;
+      return buttons;
+    }
+    if (action === "pan-right") {
+      buttons.panRight = true;
+      return buttons;
+    }
+    if (action === "routing") {
+      if (!Number.isInteger(detail.cell) || detail.cell < 0 || detail.cell >= cellCount)
+        return null;
+      buttons.router = detail.cell;
+      return buttons;
+    }
+    if (action === "function") {
+      const n = Number(String(detail.key || "").replace(/^F/i, ""));
+      if (n < 1 || n > 4) return null;
+      buttons.fn = n;
+      return buttons;
+    }
+    return null;
   }
 
-  function encodeReport(detail) {
-    const action = detail && detail.action;
-    let text = "";
-    if (action === "space") text = " ";
-    const encoded = new TextEncoder().encode(text);
-    const bytes = new Uint8Array(4 + encoded.length);
-    bytes[0] = ACTION_CODE[action] || 0;
-    bytes[1] = auxByte(detail);
-    const index =
-      detail && Number.isInteger(detail.textIndex) && detail.textIndex >= 0 && detail.textIndex < NO_INDEX
-        ? detail.textIndex
-        : NO_INDEX;
-    bytes[2] = index & 0xff;
-    bytes[3] = (index >> 8) & 0xff;
-    bytes.set(encoded, 4);
+  function setBit(bytes, index) {
+    bytes[index >> 3] |= 1 << (index & 7);
+  }
+
+  function encodeButtons(buttons) {
+    const bytes = new Uint8Array(Math.ceil((18 + cellCount) / 8));
+    for (let index = 0; index < 8; index += 1) {
+      if (buttons.dots & (1 << index)) setBit(bytes, index);
+    }
+    if (buttons.space) setBit(bytes, 8);
+    if (buttons.panLeft) setBit(bytes, 9);
+    if (buttons.panRight) setBit(bytes, 10);
+    if (buttons.backspace) setBit(bytes, 11);
+    if (buttons.home) setBit(bytes, 12);
+    if (buttons.end) setBit(bytes, 13);
+    if (buttons.fn >= 1 && buttons.fn <= 4) setBit(bytes, 13 + buttons.fn);
+    if (buttons.router >= 0 && buttons.router < cellCount) setBit(bytes, 18 + buttons.router);
     return bytes;
   }
 
@@ -254,7 +382,8 @@
     const active = pierce(document.activeElement);
     if (isEditable(active)) return active;
     const left = focusLeftTheField(document.activeElement);
-    if (left && lastEditable && lastEditable.isConnected && isEditable(lastEditable)) return lastEditable;
+    if (left && lastEditable && lastEditable.isConnected && isEditable(lastEditable))
+      return lastEditable;
     return null;
   }
 
@@ -397,24 +526,33 @@
     if (document.execCommand("delete", false)) return;
   }
 
-  function typeIntoFocus(view) {
-    if (!view || view.byteLength < 4) return;
-    const action = CODE_ACTION[view.getUint8(0)] || "";
-    const index = view.getUint8(2) | (view.getUint8(3) << 8);
-    const raw = new Uint8Array(view.buffer, view.byteOffset + 4, view.byteLength - 4);
-    const text = new TextDecoder().decode(raw);
+  function caretIndex(detail) {
+    if (!detail) return null;
+    if (Number.isInteger(detail.textIndex) && detail.textIndex >= 0) return detail.textIndex;
+    if (Number.isInteger(detail.absoluteCell) && detail.absoluteCell >= 0)
+      return detail.absoluteCell;
+    if (Number.isInteger(detail.cell) && detail.cell >= 0) return detail.cell;
+    return null;
+  }
+
+  function typeFromDetail(detail) {
+    const action = detail && detail.action;
     const el = targetField();
     if (!el || !action) return;
     focusField(el);
-    if (action === "insert" || action === "space") insertText(el, text);
+    if (action === "space") insertText(el, " ");
     else if (action === "backspace") backspace(el);
     else if (action === "home") moveCaret(el, 0);
     else if (action === "end") moveCaret(el, isTextControl(el) ? el.value.length : 1e9);
-    else if (action === "routing" && index !== NO_INDEX) moveCaret(el, index);
+    else if (action === "routing") {
+      const index = caretIndex(detail);
+      if (index == null) return;
+      moveCaret(el, index);
+    }
   }
 
-  function emitInput(detail, options) {
-    const bytes = encodeReport(detail || {});
+  function dispatchReport(buttons) {
+    const bytes = encodeButtons(buttons);
     const view = new DataView(bytes.buffer);
     const event = new Event("inputreport", { cancelable: true });
     Object.defineProperties(event, {
@@ -423,8 +561,24 @@
       data: { value: view },
     });
     device.dispatchEvent(event);
-    const allow = (!options || options.typeIntoFocus !== false) && !event.defaultPrevented;
-    if (allow) typeIntoFocus(view);
+    return event;
+  }
+
+  function emitInput(detail, options) {
+    const buttons = buttonsFromDetail(detail || {});
+    if (!buttons) return;
+    const press = dispatchReport(buttons);
+    const allow = (!options || options.typeIntoFocus !== false) && !press.defaultPrevented;
+    if (allow) typeFromDetail(detail || {});
+    dispatchReport(emptyButtons());
+  }
+
+  function setCellCount(count) {
+    const next = Math.max(8, Math.min(80, count | 0));
+    if (next === cellCount) return;
+    cellCount = next;
+    device.collections = buildCollections(cellCount);
+    dispatchReport(emptyButtons());
   }
 
   document.addEventListener(
@@ -447,6 +601,13 @@
     if (!sel || sel.rangeCount === 0) return;
     const node = sel.anchorNode;
     if (node && lastEditable.contains(node)) savedRange = sel.getRangeAt(0).cloneRange();
+  });
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window || !event.data || typeof event.data !== "object") return;
+    if (event.data.source !== "plage-braille-ext") return;
+    if (event.data.type === "hid-input") emitInput(event.data.detail);
+    else if (event.data.type === "hid-geometry") setCellCount(event.data.cellCount);
   });
 
   try {
@@ -477,5 +638,6 @@
     productId: PRODUCT_ID,
     usagePage: USAGE_PAGE,
     emitInput,
+    setCellCount,
   };
 })();

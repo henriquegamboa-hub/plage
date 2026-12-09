@@ -24,7 +24,7 @@ async function ensurePageScripts(tabId) {
   try {
     await chromeApi.scripting.executeScript({
       target,
-      files: ["hid-device.js", "page-bridge.js"],
+      files: ["hid-device.js"],
       world: "MAIN",
     });
   } catch {
@@ -90,6 +90,7 @@ const state = {
   offset: 0,
   origin: "vide",
   sourceLabel: "",
+  fromHid: false,
   tabId: null,
   lastDetail: null,
 };
@@ -159,7 +160,8 @@ function adoptSettings(stored) {
   const hadMode = bag && typeof bag.encodeMode === "string" && MODE_IDS.has(bag.encodeMode);
   state.settings = { ...DEFAULT_SETTINGS, ...(bag || {}) };
   delete state.settings.table;
-  if (!hadMode || !MODE_IDS.has(state.settings.encodeMode)) state.settings.encodeMode = defaultEncodeMode();
+  if (!hadMode || !MODE_IDS.has(state.settings.encodeMode))
+    state.settings.encodeMode = defaultEncodeMode();
   const tempo = Number(state.settings.tempo);
   state.settings.tempo = TEMPO_MS.has(tempo) ? tempo : 0;
   clearUnknown();
@@ -230,7 +232,9 @@ function stamp() {
 }
 
 function quoteText(text) {
-  const raw = String(text ?? "").replace(/\s+/g, " ").trim();
+  const raw = String(text ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
   if (!raw) return "(vide)";
   return `«${raw.length > 60 ? raw.slice(0, 60) + "…" : raw}»`;
 }
@@ -246,7 +250,8 @@ function rememberTrace(direction, who, summary) {
 
 function traceUpdate(detail, origin, via) {
   const payload = detail && typeof detail === "object" ? detail : {};
-  const source = typeof payload.source === "string" && payload.source ? payload.source : origin || "sans source";
+  const source =
+    typeof payload.source === "string" && payload.source ? payload.source : origin || "sans source";
   let summary = "(vide)";
   if (Array.isArray(payload.cells)) summary = `${payload.cells.length} cellules`;
   else if (typeof payload.braille === "string" && payload.braille) summary = "braille brut";
@@ -258,7 +263,8 @@ function traceAction(detail) {
   const action = detail && detail.action ? detail.action : "?";
   const source = detail && detail.source ? detail.source : "panneau";
   let extra = "";
-  if (detail && Array.isArray(detail.dots) && detail.dots.length) extra = " " + detail.dots.join("-");
+  if (detail && Array.isArray(detail.dots) && detail.dots.length)
+    extra = " " + detail.dots.join("-");
   else if (detail && detail.dot != null) extra = ` point ${detail.dot}`;
   else if (detail && detail.cell != null) extra = ` cellule ${Number(detail.cell) + 1}`;
   rememberTrace("→", `${source} · onglet ${state.tabId ?? "?"}`, action + extra);
@@ -266,9 +272,25 @@ function traceAction(detail) {
 
 function present(detail, origin, reveal, via) {
   traceUpdate(detail, origin, via);
+  // Une ligne HID est déjà la fenêtre : pas de second décalage, pas de verrou « clavier ».
+  if (via === "hid") {
+    state.fromHid = true;
+    state.lastDetail = detail && typeof detail === "object" ? detail : null;
+    const norm = cellsFromPayload(detail);
+    state.cells = norm.cells;
+    state.text = "";
+    state.cursor = null;
+    state.cursorCell = null;
+    state.offset = 0;
+    state.origin = origin || "page";
+    state.sourceLabel = "";
+    render();
+    return;
+  }
   const source = detail && typeof detail.source === "string" ? detail.source : "";
   // Après un envoi du clavier, la ligne ne montre plus que ce message.
   if (source !== "clavier" && state.sourceLabel === "clavier") return;
+  state.fromHid = false;
   state.lastDetail = detail && typeof detail === "object" ? detail : null;
   applyNormalized(cellsFromPayload(detail), origin, reveal);
   if (source === "clavier") {
@@ -312,7 +334,11 @@ function buildDetail(partial, source, edge) {
     source,
     label: shown ? labelOf(shown) : null,
     unicode: shown ? shown.unicode : null,
-    dots: Array.isArray(partial.dots) ? rawDots(partial.dots) : shown ? dotsFromMask(shown.mask) : null,
+    dots: Array.isArray(partial.dots)
+      ? rawDots(partial.dots)
+      : shown
+        ? dotsFromMask(shown.mask)
+        : null,
     text: null,
     edge: !!edge,
   };
@@ -331,17 +357,22 @@ function perform(partial, source) {
   ) {
     liveChar = false;
   }
+  if (partial.action === "dot") {
+    traceAction(buildDetail(partial, source, false));
+    return;
+  }
   let edge = false;
-  if (partial.action === "pan-left" || partial.action === "pan-right") {
+  // La page qui parle HID possède la fenêtre. Le panneau ne la décale pas une seconde fois.
+  if (!state.fromHid && (partial.action === "pan-left" || partial.action === "pan-right")) {
     const before = state.offset;
     const step = state.settings.cellCount;
     if (partial.action === "pan-left") state.offset = Math.max(0, state.offset - step);
     else state.offset = Math.min(maxOffset(), state.offset + step);
     edge = state.offset === before;
-  } else if (partial.action === "home") {
+  } else if (!state.fromHid && partial.action === "home") {
     edge = state.offset === 0;
     state.offset = 0;
-  } else if (partial.action === "end") {
+  } else if (!state.fromHid && partial.action === "end") {
     const end = maxOffset();
     edge = state.offset === end;
     state.offset = end;
@@ -407,7 +438,13 @@ function takeNumpad(event, prevent) {
 
 function handleKey(event, prevent) {
   if (takeNumpad(event, prevent)) return true;
-  if (event.key === "Escape" && state.settings.keyboard && !event.metaKey && !event.ctrlKey && !event.altKey) {
+  if (
+    event.key === "Escape" &&
+    state.settings.keyboard &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey
+  ) {
     if (prevent) {
       event.preventDefault();
       event.stopPropagation();
@@ -424,7 +461,10 @@ function renderChrome() {
   $("led").classList.toggle("on", on);
   $("kbdToggle").querySelector(".led").classList.toggle("on", on);
   $("kbdToggle").setAttribute("aria-pressed", on ? "true" : "false");
-  $("kbdToggle").setAttribute("aria-label", on ? "Mapping clavier activé" : "Mapping clavier inactif");
+  $("kbdToggle").setAttribute(
+    "aria-label",
+    on ? "Mapping clavier activé" : "Mapping clavier inactif",
+  );
   $("kbdToggleLabel").textContent = on ? "Activé" : "Inactif";
   $("kbdFlag").hidden = !on;
   const help = $("keymapHelp");
@@ -454,7 +494,7 @@ function renderLine() {
   const line = $("line");
   line.replaceChildren();
   const count = state.settings.cellCount;
-  const showPins = state.settings.showCursorPins !== false;
+  const showPins = state.settings.showCursorPins !== false && !state.fromHid;
   for (let i = 0; i < count; i++) {
     const abs = state.offset + i;
     const shown = state.cells[abs] || {
@@ -536,7 +576,8 @@ function hintText() {
   if (previewDots.length === 0) return IDLE_HINT[mode] || "";
   const code = previewDots.join("-");
   const toggles = chords.toggleDots();
-  const keyboardChord = mode === "toggle-button" && previewDots.some((dot) => !toggles.includes(dot));
+  const keyboardChord =
+    mode === "toggle-button" && previewDots.some((dot) => !toggles.includes(dot));
   if (mode === "toggle-button" && !keyboardChord) return `Encodez ${code}.`;
   if (mode === "press") {
     if (chords.tempo === 0) return `À l’appui : ${code}.`;
@@ -639,7 +680,9 @@ function createTransport() {
       persist();
       state.tabId = await activeTabId();
       if (state.tabId != null) {
-        const row = await chromeApi.runtime.sendMessage({ type: "get-last", tabId: state.tabId }).catch(() => null);
+        const row = await chromeApi.runtime
+          .sendMessage({ type: "get-last", tabId: state.tabId })
+          .catch(() => null);
         if (row?.payload) present(row.payload, row.origin || "page", true, "mémoire");
       }
       chromeApi.runtime.onMessage.addListener((msg) => {
@@ -671,10 +714,15 @@ function createTransport() {
       });
       chromeApi.tabs.onActivated.addListener(async ({ tabId }) => {
         await ensurePageScripts(tabId);
-        const row = await chromeApi.runtime.sendMessage({ type: "get-last", tabId }).catch(() => null);
-        if (row?.payload && typeof row.payload.text === "string") {
+        const row = await chromeApi.runtime
+          .sendMessage({ type: "get-last", tabId })
+          .catch(() => null);
+        if (
+          row?.payload &&
+          (typeof row.payload.text === "string" || Array.isArray(row.payload.cells))
+        ) {
           state.tabId = tabId;
-          present(row.payload, row.origin || "page", true, "activation");
+          present(row.payload, row.origin || "page", row.via !== "hid", row.via || "activation");
           return;
         }
         // Un focus sur le panneau ne doit pas effacer la ligne déjà reçue.
@@ -687,6 +735,7 @@ function createTransport() {
         state.offset = 0;
         state.origin = "vide";
         state.sourceLabel = "";
+        state.fromHid = false;
         state.lastDetail = null;
         render();
       });
@@ -777,7 +826,13 @@ window.addEventListener(
 window.addEventListener(
   "keyup",
   (event) => {
-    if (state.settings.keyboard && isNumpadCode(event.code) && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    if (
+      state.settings.keyboard &&
+      isNumpadCode(event.code) &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey
+    ) {
       event.preventDefault();
       event.stopPropagation();
       if (chordDot(event.code) != null) chords.release(event.code);
@@ -793,10 +848,14 @@ window.addEventListener("message", (event) => {
     parent.postMessage({ source: "plage-panel", type: "ready", settings: publicSettings() }, "*");
   }
   if (event.data.type === "display-update") {
-    present(event.data.payload, event.data.origin || "page", false, "hôte");
+    present(event.data.payload, event.data.origin || "page", false, event.data.via || "hôte");
   }
   if (event.data.type === "keydown") handleKey(event.data, false);
-  if (event.data.type === "keyup" && isNumpadCode(event.data.code) && chordDot(event.data.code) != null) {
+  if (
+    event.data.type === "keyup" &&
+    isNumpadCode(event.data.code) &&
+    chordDot(event.data.code) != null
+  ) {
     chords.release(event.data.code);
   }
 });
@@ -859,4 +918,7 @@ $("encode").addEventListener("click", () => {
   chords.encode();
 });
 
-void transport.init().then(() => render()).catch(() => render());
+void transport
+  .init()
+  .then(() => render())
+  .catch(() => render());
