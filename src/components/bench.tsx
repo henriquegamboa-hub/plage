@@ -364,7 +364,12 @@ export function Bench() {
             braille.
           </p>
         </div>
-        <a className="btn-amber" href={ZIP_HREF} download>
+        <a
+          className="btn-amber"
+          href={ZIP_HREF}
+          download
+          title="Télécharger le zip de l’extension, à charger dans Chrome."
+        >
           <Download size={18} aria-hidden="true" />
           Télécharger l’extension
         </a>
@@ -400,7 +405,9 @@ export function Bench() {
           </div>
 
           <details className="fold" data-plage-ignore>
-            <summary>Protocole</summary>
+            <summary title="Voir le format des rapports entre la page et la plage.">
+              Protocole
+            </summary>
             <p>
               La plage est un périphérique WebHID (<code>navigator.hid</code>, « Plage braille »,
               page d’usage <code>0x41</code>). La page envoie les cellules avec{" "}
@@ -411,7 +418,9 @@ export function Bench() {
           </details>
 
           <details className="fold" data-plage-ignore>
-            <summary>Installer dans Chrome</summary>
+            <summary title="Charger l’extension non empaquetée dans Chrome.">
+              Installer dans Chrome
+            </summary>
             <ol>
               <li>Téléchargez le zip et décompressez-le.</li>
               <li>Ouvrez chrome://extensions et activez le mode développeur.</li>
