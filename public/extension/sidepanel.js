@@ -465,6 +465,9 @@ function renderChrome() {
     "aria-label",
     on ? "Mapping clavier activé" : "Mapping clavier inactif",
   );
+  $("kbdToggle").title = on
+    ? "Couper le pavé numérique. Échap le coupe aussi."
+    : "Capturer le pavé numérique : 1 à 8 sont les points, comme les boutons.";
   $("kbdToggleLabel").textContent = on ? "Activé" : "Inactif";
   $("kbdFlag").hidden = !on;
   const help = $("keymapHelp");
@@ -536,9 +539,8 @@ function renderLine() {
     const dots = dotsFromMask(shown.mask);
     const name = labelOf(shown);
     route.setAttribute("aria-label", `Routage ${i + 1}${name ? ", " + name : ""}`);
-    route.title = [name, shown.unicode, dots.length ? "points " + dots.join("-") : "vide"]
-      .filter(Boolean)
-      .join(" · ");
+    const detail = [name, dots.length ? "points " + dots.join("-") : "vide"].filter(Boolean).join(", ");
+    route.title = `Placer le curseur sur la cellule ${i + 1} (${detail}).`;
 
     const cellBox = document.createElement("div");
     cellBox.className = "cell";

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Plage braille",
   "version": "1.0.0",
-  "description": "Panneau latéral qui simule une plage braille WebHID pour tester des applications web (vis-à-vis).",
+  "description": "Simule une plage braille WebHID. Ouvrez le panneau, reliez vis-à-vis, composez les 8 points et envoyez les touches.",
   "permissions": ["sidePanel", "storage", "scripting"],
   "host_permissions": ["<all_urls>"],
   "background": {
@@ -10,7 +10,7 @@
     "type": "module"
   },
   "action": {
-    "default_title": "Ouvrir la plage braille",
+    "default_title": "Ouvrir le panneau de la plage braille",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",

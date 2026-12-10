@@ -9,7 +9,7 @@
   <body>
     <header class="top">
       <div class="brand">
-        <span id="led" class="led" title="Mapping clavier"></span>
+        <span id="led" class="led" title="Ambre quand le pavé numérique est capturé."></span>
         <svg class="mark" viewBox="0 0 18 26" aria-hidden="true">
           <g fill="currentColor">
             <circle cx="5" cy="4" r="2.1" />
@@ -29,17 +29,17 @@
     </header>
 
     <div class="keys nav" role="toolbar" aria-label="Navigation de la plage">
-      <button type="button" data-action="pan-left" aria-label="Panoramique gauche" title="Panoramique gauche">
+      <button type="button" data-action="pan-left" aria-label="Panoramique gauche" title="Décaler la fenêtre d’une longueur vers la gauche.">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 3.2 5.7 8l4.8 4.8" /></svg>
         <span>Préc.</span>
       </button>
-      <button type="button" data-action="home">Début</button>
-      <button type="button" data-action="function" data-name="F1">F1</button>
-      <button type="button" data-action="function" data-name="F2">F2</button>
-      <button type="button" data-action="function" data-name="F3">F3</button>
-      <button type="button" data-action="function" data-name="F4">F4</button>
-      <button type="button" data-action="end">Fin</button>
-      <button type="button" data-action="pan-right" aria-label="Panoramique droite" title="Panoramique droite">
+      <button type="button" data-action="home" title="Demander à la page le début de la ligne.">Début</button>
+      <button type="button" data-action="function" data-name="F1" title="Touche F1. Dans vis-à-vis, cela envoie le champ braille.">F1</button>
+      <button type="button" data-action="function" data-name="F2" title="Envoyer la touche F2 à la page.">F2</button>
+      <button type="button" data-action="function" data-name="F3" title="Envoyer la touche F3 à la page.">F3</button>
+      <button type="button" data-action="function" data-name="F4" title="Envoyer la touche F4 à la page. Le point du pavé l’envoie aussi.">F4</button>
+      <button type="button" data-action="end" title="Demander à la page la fin de la ligne.">Fin</button>
+      <button type="button" data-action="pan-right" aria-label="Panoramique droite" title="Décaler la fenêtre d’une longueur vers la droite.">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.2 10.3 8l-4.8 4.8" /></svg>
         <span>Suiv.</span>
       </button>
@@ -49,18 +49,18 @@
       <div id="line" class="line" data-render="visavis" role="group" aria-label="Ligne braille"></div>
     </div>
     <details class="trace">
-      <summary>Codes</summary>
+      <summary title="Afficher les points reçus, cellule par cellule.">Codes</summary>
       <p id="received" class="received">(vide)</p>
     </details>
     <details class="trace">
-      <summary>Messages</summary>
+      <summary title="Afficher le journal des échanges avec la page.">Messages</summary>
       <ol id="trace"></ol>
     </details>
 
     <div class="write" data-plage-ignore>
       <label>
         Mode
-        <select id="encodeMode" aria-label="Mode d’écriture">
+        <select id="encodeMode" aria-label="Mode d’écriture" title="Choisir à quel moment l’accord est envoyé.">
           <option value="release">Encodage quand on relâche les touches</option>
           <option value="press">Encodage quand on appuie les touches</option>
           <option value="toggle-release">Interrupteurs, encodage au dernier relâchement</option>
@@ -69,7 +69,7 @@
       </label>
       <label id="tempoWrap" hidden>
         Tempo d’appui
-        <select id="tempo" aria-label="Tempo d’appui">
+        <select id="tempo" aria-label="Tempo d’appui" title="Délai qui groupe les points, en mode appui.">
           <option value="0">Immédiat</option>
           <option value="100">1/10 s</option>
           <option value="500">1/2 s</option>
@@ -81,55 +81,55 @@
     <div class="saisie">
       <div id="chordPreview" class="chord-preview" aria-hidden="true"></div>
       <div class="keys dots" role="toolbar" aria-label="Huit boutons principaux, clavier US ANSI">
-      <button type="button" data-action="dot" disabled data-dot="7" data-key="a" aria-label="Point 7, touche a">
+      <button type="button" data-action="dot" disabled data-dot="7" data-key="a" aria-label="Point 7, touche a" title="Point 7, touche a. Entre dans l’accord en cours.">
         <span class="dot-key">a</span><span class="dot-num">7</span>
       </button>
-      <button type="button" data-action="dot" disabled data-dot="3" data-key="s" aria-label="Point 3, touche s">
+      <button type="button" data-action="dot" disabled data-dot="3" data-key="s" aria-label="Point 3, touche s" title="Point 3, touche s. Entre dans l’accord en cours.">
         <span class="dot-key">s</span><span class="dot-num">3</span>
       </button>
-      <button type="button" data-action="dot" disabled data-dot="2" data-key="d" aria-label="Point 2, touche d">
+      <button type="button" data-action="dot" disabled data-dot="2" data-key="d" aria-label="Point 2, touche d" title="Point 2, touche d. Entre dans l’accord en cours.">
         <span class="dot-key">d</span><span class="dot-num">2</span>
       </button>
-      <button type="button" data-action="dot" disabled data-dot="1" data-key="f" aria-label="Point 1, touche f">
+      <button type="button" data-action="dot" disabled data-dot="1" data-key="f" aria-label="Point 1, touche f" title="Point 1, touche f. Entre dans l’accord en cours.">
         <span class="dot-key">f</span><span class="dot-num">1</span>
       </button>
       <span class="hand-gap" aria-hidden="true"></span>
-      <button type="button" data-action="dot" disabled data-dot="4" data-key="j" aria-label="Point 4, touche j">
+      <button type="button" data-action="dot" disabled data-dot="4" data-key="j" aria-label="Point 4, touche j" title="Point 4, touche j. Entre dans l’accord en cours.">
         <span class="dot-key">j</span><span class="dot-num">4</span>
       </button>
-      <button type="button" data-action="dot" disabled data-dot="5" data-key="k" aria-label="Point 5, touche k">
+      <button type="button" data-action="dot" disabled data-dot="5" data-key="k" aria-label="Point 5, touche k" title="Point 5, touche k. Entre dans l’accord en cours.">
         <span class="dot-key">k</span><span class="dot-num">5</span>
       </button>
-      <button type="button" data-action="dot" disabled data-dot="6" data-key="l" aria-label="Point 6, touche l">
+      <button type="button" data-action="dot" disabled data-dot="6" data-key="l" aria-label="Point 6, touche l" title="Point 6, touche l. Entre dans l’accord en cours.">
         <span class="dot-key">l</span><span class="dot-num">6</span>
       </button>
-      <button type="button" data-action="dot" disabled data-dot="8" data-key=";" aria-label="Point 8, touche point-virgule">
+      <button type="button" data-action="dot" disabled data-dot="8" data-key=";" aria-label="Point 8, touche point-virgule" title="Point 8, touche point-virgule. Entre dans l’accord en cours.">
         <span class="dot-key">;</span><span class="dot-num">8</span>
       </button>
       </div>
     </div>
 
     <div class="write-foot" data-plage-ignore>
-      <button id="encode" type="button" hidden>Encoder</button>
+      <button id="encode" type="button" hidden title="Envoyer l’accord dont les points sont allumés.">Encoder</button>
       <p id="chordHint" class="help" role="status"></p>
     </div>
 
     <div class="keys lower">
-      <button type="button" data-action="space" class="grow">Espace</button>
-      <button type="button" data-action="backspace">Effacer</button>
-      <button type="button" id="kbdToggle" aria-pressed="false" aria-label="Mapping clavier">
+      <button type="button" data-action="space" class="grow" title="Envoyer un espace, donc une cellule vide.">Espace</button>
+      <button type="button" data-action="backspace" title="Envoyer un effacement à la page.">Effacer</button>
+      <button type="button" id="kbdToggle" aria-pressed="false" aria-label="Mapping clavier" title="Capturer le pavé numérique : 1 à 8 sont les points, comme les boutons.">
         <span class="led tiny" aria-hidden="true"></span>
         <span id="kbdToggleLabel">Inactif</span>
       </button>
     </div>
 
     <div class="slim" data-plage-ignore>
-      <label>Cellules <input id="cellCount" type="number" min="8" max="80" step="1" value="20" /></label>
-      <button type="button" data-preset="20">20</button>
-      <button type="button" data-preset="40">40</button>
+      <label>Cellules <input id="cellCount" type="number" min="8" max="80" step="1" value="20" title="Nombre de cellules affichées, de 8 à 80." /></label>
+      <button type="button" data-preset="20" title="Régler l’afficheur sur 20 cellules.">20</button>
+      <button type="button" data-preset="40" title="Régler l’afficheur sur 40 cellules.">40</button>
       <label>
         Rendu
-        <select id="renderMode">
+        <select id="renderMode" title="Points façon vis-à-vis, caractère Unicode, ou numéros de points.">
           <option value="visavis">Vis-à-vis</option>
           <option value="unicode">Unicode</option>
           <option value="dots">Points</option>
@@ -137,12 +137,12 @@
       </label>
       <label>
         Touches
-        <select id="keymap">
+        <select id="keymap" title="Noms gravés sur les huit boutons. Le pavé ne change pas.">
           <option value="azerty">AZERTY</option>
           <option value="qwerty">QWERTY</option>
         </select>
       </label>
-      <label class="check"><input id="follow" type="checkbox" checked /> Suivre le focus</label>
+      <label class="check"><input id="follow" type="checkbox" checked title="Montrer le texte du champ focalisé si la page n’envoie pas de cellules." /> Suivre le focus</label>
     </div>
 
     <p id="keymapHelp" class="help" hidden></p>
