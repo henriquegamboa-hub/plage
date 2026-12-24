@@ -21,11 +21,20 @@ function gitCommit(): string {
   }
 }
 
+/** Date du build (JJ/MM/AAAA, heure du Luxembourg), affichée dans « À propos ». */
+const buildDate = new Intl.DateTimeFormat("fr-FR", {
+  timeZone: "Europe/Luxembourg",
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+}).format(new Date());
+
 // Production builds are prerendered HTML. There is no server deploy.
 export default defineConfig(({ command }) => ({
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),
     __GIT_COMMIT__: JSON.stringify(gitCommit()),
+    __BUILD_DATE__: JSON.stringify(buildDate),
   },
   server: {
     host: "0.0.0.0",

@@ -427,11 +427,11 @@ export function Bench() {
           <details className="fold" data-plage-ignore>
             <summary title="Voir la version de Plage et le commit déployé.">À propos</summary>
             <p>
-              Plage est un banc d’essai d’une plage braille simulée, pour tester vis-à-vis sans
-              matériel.
+              v{__APP_VERSION__} ({__GIT_COMMIT__}) · {__BUILD_DATE__}
             </p>
             <p>
-              v{__APP_VERSION__} ({__GIT_COMMIT__})
+              Plage est un banc d’essai d’une plage braille simulée, pour tester vis-à-vis sans
+              matériel.
             </p>
           </details>
         </section>
