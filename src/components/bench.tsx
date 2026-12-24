@@ -15,7 +15,6 @@ import {
   isNumpadCode,
   numpadCommand,
   rawDots,
-  type Binding,
 } from "../../public/extension/braille-core.js";
 import "../../public/extension/hid-device.js";
 
@@ -37,7 +36,6 @@ const BOOT_HASH = encodeURIComponent(
     cursor: 0,
     cursorKind: "cell",
     source: "vis-à-vis",
-    authoritative: true,
   }),
 );
 
@@ -124,10 +122,7 @@ export function Bench() {
   const countRef = useRef(20);
   const deviceRef = useRef<HidDevice | null>(null);
   const seq = useRef(0);
-  const live = useRef<{ keyboard: boolean; bindings: Binding[] }>({
-    keyboard: false,
-    bindings: [],
-  });
+  const live = useRef({ keyboard: false });
 
   useEffect(() => {
     let alive = true;
@@ -276,9 +271,6 @@ export function Bench() {
       if (!data || data.source !== "plage-panel") return;
       if (data.type === "ready" || data.type === "settings") {
         live.current.keyboard = !!data.settings?.keyboard;
-        live.current.bindings = Array.isArray(data.settings?.bindings)
-          ? data.settings.bindings
-          : [];
         const count = Number(data.settings?.cellCount);
         if (Number.isInteger(count)) window.PlageHID?.setCellCount(count);
         void connect();
@@ -430,6 +422,17 @@ export function Bench() {
               <li>Cliquez l’icône de l’extension pour ouvrir le panneau latéral.</li>
             </ol>
             <p>Le détail du protocole et du pavé numérique est dans le README du zip.</p>
+          </details>
+
+          <details className="fold" data-plage-ignore>
+            <summary title="Voir la version de Plage et le commit déployé.">À propos</summary>
+            <p>
+              Plage est un banc d’essai d’une plage braille simulée, pour tester vis-à-vis sans
+              matériel.
+            </p>
+            <p>
+              v{__APP_VERSION__} ({__GIT_COMMIT__})
+            </p>
           </details>
         </section>
 

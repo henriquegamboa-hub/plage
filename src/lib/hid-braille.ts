@@ -16,13 +16,13 @@
  * simulateur est plat, donc juste.
  */
 
-export const BRAILLE_PAGE = 0x41;
-export const SIM_VENDOR = 0x1209;
-export const SIM_PRODUCT = 0x0001;
+const BRAILLE_PAGE = 0x41;
+const SIM_VENDOR = 0x1209;
+const SIM_PRODUCT = 0x0001;
 
 const KEYBOARD_PAGE = 0x07;
 
-export interface HidReportItem {
+interface HidReportItem {
   isArray?: boolean;
   isRange?: boolean;
   reportSize?: number;
@@ -32,12 +32,12 @@ export interface HidReportItem {
   usageMaximum?: number;
 }
 
-export interface HidReportInfo {
+interface HidReportInfo {
   reportId: number;
   items?: HidReportItem[];
 }
 
-export interface HidCollection {
+interface HidCollection {
   usagePage: number;
   usage?: number;
   children?: HidCollection[];
@@ -55,14 +55,14 @@ export interface HidDevice extends EventTarget {
   sendReport(reportId: number, data: Uint8Array): Promise<void>;
 }
 
-export interface HidDeviceFilter {
+interface HidDeviceFilter {
   usagePage?: number;
   usage?: number;
   vendorId?: number;
   productId?: number;
 }
 
-export interface HidManager extends EventTarget {
+interface HidManager extends EventTarget {
   getDevices(): Promise<HidDevice[]>;
   requestDevice(options?: { filters?: HidDeviceFilter[] }): Promise<HidDevice[]>;
 }
@@ -73,7 +73,7 @@ export interface HidInputReportEvent extends Event {
   readonly data: DataView;
 }
 
-export interface BrailleLayout {
+interface BrailleLayout {
   cellCount: number;
   cellBits: 6 | 8;
   cellBit: number;
@@ -81,7 +81,7 @@ export interface BrailleLayout {
   outputBytes: number;
 }
 
-export interface DecodedInput {
+interface DecodedInput {
   seen: {
     dots: boolean;
     space: boolean;
@@ -106,7 +106,7 @@ export interface DecodedInput {
   routers: boolean[];
 }
 
-export interface HidHostHandlers {
+interface HidHostHandlers {
   chord: (dots: number[]) => void;
   space: () => void;
   backspace: () => void;
@@ -118,12 +118,10 @@ export interface HidHostHandlers {
   resize: (cellCount: number) => void;
 }
 
-export interface HidHost {
-  reset: () => void;
+interface HidHost {
   /** Mémorise le nombre de cellules pour qu’un rapport ne semble pas un changement de taille. */
   sync: (device: HidDevice) => number;
   report: (device: HidDevice, reportId: number, view: DataView) => void;
-  readonly cellCount: number;
 }
 
 export function webHid(): HidManager | null {
@@ -131,11 +129,11 @@ export function webHid(): HidManager | null {
   return hid ?? null;
 }
 
-export function isSimulator(device: HidDevice): boolean {
+function isSimulator(device: HidDevice): boolean {
   return device.vendorId === SIM_VENDOR && device.productId === SIM_PRODUCT;
 }
 
-export function isBrailleDevice(device: HidDevice): boolean {
+function isBrailleDevice(device: HidDevice): boolean {
   return walkBraille(device.collections ?? []);
 }
 
@@ -153,7 +151,7 @@ export function maskFromDots(dots: Iterable<number> | null | undefined): number 
   return mask & 0xff;
 }
 
-export function dotsFromMask(mask: number): number[] {
+function dotsFromMask(mask: number): number[] {
   const dots: number[] = [];
   for (let dot = 1; dot <= 8; dot += 1) {
     if ((mask & (1 << (dot - 1))) !== 0) dots.push(dot);
@@ -178,7 +176,7 @@ export function readLayout(device: HidDevice): BrailleLayout | null {
 
   let best: BrailleLayout | null = null;
   for (const reportId of ids) {
-    const layout = scanOutput(collectItems(device, reportId, "outputReports"), reportId);
+    const layout = scanOutput(collectReport(device, reportId, "outputReports").items, reportId);
     if (layout && (!best || layout.cellCount > best.cellCount)) best = layout;
   }
   return best;
@@ -194,7 +192,7 @@ export function encodeOutput(layout: BrailleLayout, masks: readonly number[]): U
   return bytes;
 }
 
-export function decodeInput(
+function decodeInput(
   device: HidDevice,
   reportId: number,
   view: DataView,
@@ -239,13 +237,6 @@ export function createHidHost(handlers: HidHostHandlers): HidHost {
   }
 
   return {
-    get cellCount() {
-      return cells;
-    },
-    reset() {
-      resetGesture();
-      cells = -1;
-    },
     sync(device) {
       cells = readLayout(device)?.cellCount ?? 0;
       return cells;
@@ -357,14 +348,6 @@ function collectReport(
   };
   visit(device.collections ?? []);
   return { found, items };
-}
-
-function collectItems(
-  device: HidDevice,
-  reportId: number,
-  kind: "inputReports" | "outputReports",
-): HidReportItem[] {
-  return collectReport(device, reportId, kind).items;
 }
 
 function scanOutput(items: HidReportItem[], reportId: number): BrailleLayout | null {
