@@ -21,7 +21,6 @@
   let settings = {
     keyboard: false,
     followFocus: true,
-    bindings: [],
   };
   let pageOwns = false;
   let lastKey = "";
@@ -153,7 +152,6 @@
         payload: {
           text: ctx.text,
           cursor: ctx.cursor,
-          authoritative: false,
           ...(ctx.source ? { source: ctx.source } : {}),
         },
       });

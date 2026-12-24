@@ -11,14 +11,14 @@
 const D = [0, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80];
 
 /** @param {...number} ns Points 1–8. */
-export function dots(...ns) {
+function dots(...ns) {
   let mask = 0;
   for (const n of ns) if (n >= 1 && n <= 8) mask |= D[n];
   return mask;
 }
 
 /** @param {number} mask */
-export function unicodeFromMask(mask) {
+function unicodeFromMask(mask) {
   return String.fromCodePoint(0x2800 + (mask & 0xff));
 }
 
@@ -41,16 +41,8 @@ export function rawDots(values) {
   return unique;
 }
 
-/** Codes physiques Perkins, comme vis-à-vis. La touche A est le point 7. Le pavé 1–8 est le point du même numéro. */
-export const CHORD_DOTS = {
-  KeyA: 7,
-  KeyS: 3,
-  KeyD: 2,
-  KeyF: 1,
-  KeyJ: 4,
-  KeyK: 5,
-  KeyL: 6,
-  Semicolon: 8,
+/** Le pavé 1–8 est le point du même numéro. */
+const CHORD_DOTS = {
   Numpad1: 1,
   Numpad2: 2,
   Numpad3: 3,
@@ -127,7 +119,6 @@ function normalizeCell(raw) {
 
 /**
  * @param {string} braille
- * @param {unknown} labels
  * @param {unknown} textIndexes
  * @returns {Cell[]}
  */
@@ -178,17 +169,6 @@ export function cellsFromPayload(detail) {
   return { cells, text, cursor, cursorCell, sourceLabel };
 }
 
-/**
- * Lettres de routage restantes, après les huit touches des points.
- * Ce sont les caractères produits (`KeyboardEvent.key`).
- * Le préréglage suit la disposition pour ce routage seulement.
- * Les points restent `a s d f j k l ;` (US ANSI).
- */
-export const KEYMAPS = {
-  azerty: { id: "azerty", label: "AZERTY", plain: "azertyuiopqsdfghjklm" },
-  qwerty: { id: "qwerty", label: "QWERTY", plain: "qwertyuiopasdfghjkl;" },
-};
-
 export const DEFAULT_SETTINGS = {
   cellCount: 20,
   renderMode: "visavis",
@@ -201,100 +181,14 @@ export const DEFAULT_SETTINGS = {
 };
 
 /**
- * Huit boutons principaux, ordre physique d’une machine Perkins
- * sur un clavier US ANSI : `a s d f j k l ;`.
- * Point 7 (a) et point 8 (;) complètent l’accord. L’accord reste la liste des points.
- * @type {readonly { key: string, dot: number }[]}
- */
-export const DOT_KEYS = [
-  { key: "a", dot: 7 },
-  { key: "s", dot: 3 },
-  { key: "d", dot: 2 },
-  { key: "f", dot: 1 },
-  { key: "j", dot: 4 },
-  { key: "k", dot: 5 },
-  { key: "l", dot: 6 },
-  { key: ";", dot: 8 },
-];
-
-const DOT_KEY_SET = new Set(DOT_KEYS.map((entry) => entry.key));
-
-/**
  * @typedef {{ key: string, shift: boolean, action: string, cell?: number, name?: string, dot?: number }} Binding
  */
-
-/** Lettres de routage, sans les huit touches des points. */
-function routingPlain(keymapId) {
-  const map = KEYMAPS[keymapId] || KEYMAPS.azerty;
-  return [...map.plain].filter((key) => !DOT_KEY_SET.has(key)).join("");
-}
-
-/** @param {string} keymapId @returns {Binding[]} */
-export function bindingsFor(keymapId) {
-  const plain = routingPlain(keymapId);
-  /** @type {Binding[]} */
-  const bindings = [
-    ...DOT_KEYS.map((entry) => ({
-      key: entry.key,
-      shift: false,
-      action: "dot",
-      dot: entry.dot,
-      name: entry.key,
-    })),
-    { key: "ArrowLeft", shift: false, action: "pan-left" },
-    { key: "ArrowRight", shift: false, action: "pan-right" },
-    { key: "Home", shift: false, action: "home" },
-    { key: "End", shift: false, action: "end" },
-    { key: " ", shift: false, action: "space" },
-    { key: "Backspace", shift: false, action: "backspace" },
-    { key: "F1", shift: false, action: "function", name: "F1" },
-    { key: "F2", shift: false, action: "function", name: "F2" },
-    { key: "F3", shift: false, action: "function", name: "F3" },
-    { key: "F4", shift: false, action: "function", name: "F4" },
-  ];
-  for (let i = 0; i < plain.length; i++) {
-    const key = plain[i];
-    bindings.push({ key, shift: false, action: "routing", cell: i });
-    bindings.push({ key, shift: true, action: "routing", cell: i + plain.length });
-  }
-  return bindings;
-}
-
-/**
- * @param {{ key?: string, shiftKey?: boolean, altKey?: boolean, ctrlKey?: boolean, metaKey?: boolean }} event
- * @param {readonly Binding[]} bindings
- * @returns {Binding | null}
- */
-export function matchBinding(event, bindings) {
-  if (!event || event.metaKey || event.ctrlKey || event.altKey) return null;
-  const raw = event.key;
-  if (!raw || !bindings) return null;
-  const key = raw.length === 1 ? raw.toLowerCase() : raw;
-  const shift = !!event.shiftKey;
-  for (const b of bindings) {
-    if (b.key === key && !!b.shift === shift) return b;
-  }
-  return null;
-}
-
-/** @param {number} index @param {string} keymapId */
-export function hintForCell(index, keymapId) {
-  const plain = routingPlain(keymapId);
-  if (index < plain.length) return plain[index];
-  if (index < plain.length * 2) {
-    const ch = plain[index - plain.length];
-    if (ch.toLowerCase() !== ch.toUpperCase()) return ch.toUpperCase();
-    return "⇧" + ch;
-  }
-  return "";
-}
 
 /** Vrai pour Numpad0 … NumpadEnter. Le pavé est réservé à Plage. */
 export function isNumpadCode(code) {
   return typeof code === "string" && code.startsWith("Numpad");
 }
 
-/** @param {string} _keymapId */
-export function helpText(_keymapId) {
+export function helpText() {
   return "Seul le pavé numérique sert à Plage. 1 à 8 : points. 0 : espace. 9 : effacement. Point : F4. Entrée : F1. Plus : F2. Moins : F3. Étoile : suivant. Barre : précédent. Échap coupe le mapping. Les autres touches restent à la page.";
 }

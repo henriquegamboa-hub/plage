@@ -4,7 +4,6 @@
  */
 import {
   DEFAULT_SETTINGS,
-  bindingsFor,
   cellsFromPayload,
   chordDot,
   dotsFromMask,
@@ -82,7 +81,6 @@ const IDLE_HINT = {
 
 const state = {
   settings: { ...DEFAULT_SETTINGS },
-  bindings: bindingsFor(DEFAULT_SETTINGS.keymap),
   cells: [],
   text: "",
   cursor: null,
@@ -92,7 +90,6 @@ const state = {
   sourceLabel: "",
   fromHid: false,
   tabId: null,
-  lastDetail: null,
 };
 
 let previewDots = [];
@@ -160,6 +157,7 @@ function adoptSettings(stored) {
   const hadMode = bag && typeof bag.encodeMode === "string" && MODE_IDS.has(bag.encodeMode);
   state.settings = { ...DEFAULT_SETTINGS, ...(bag || {}) };
   delete state.settings.table;
+  delete state.settings.bindings;
   if (!hadMode || !MODE_IDS.has(state.settings.encodeMode))
     state.settings.encodeMode = defaultEncodeMode();
   const tempo = Number(state.settings.tempo);
@@ -275,7 +273,6 @@ function present(detail, origin, reveal, via) {
   // Une ligne HID est déjà la fenêtre : pas de second décalage, pas de verrou « clavier ».
   if (via === "hid") {
     state.fromHid = true;
-    state.lastDetail = detail && typeof detail === "object" ? detail : null;
     const norm = cellsFromPayload(detail);
     state.cells = norm.cells;
     state.text = "";
@@ -291,7 +288,6 @@ function present(detail, origin, reveal, via) {
   // Après un envoi du clavier, la ligne ne montre plus que ce message.
   if (source !== "clavier" && state.sourceLabel === "clavier") return;
   state.fromHid = false;
-  state.lastDetail = detail && typeof detail === "object" ? detail : null;
   applyNormalized(cellsFromPayload(detail), origin, reveal);
   if (source === "clavier") {
     state.offset = 0;
@@ -357,10 +353,6 @@ function perform(partial, source) {
   ) {
     liveChar = false;
   }
-  if (partial.action === "dot") {
-    traceAction(buildDetail(partial, source, false));
-    return;
-  }
   let edge = false;
   // La page qui parle HID possède la fenêtre. Le panneau ne la décale pas une seconde fois.
   if (!state.fromHid && (partial.action === "pan-left" || partial.action === "pan-right")) {
@@ -382,11 +374,9 @@ function perform(partial, source) {
   const selector =
     partial.action === "routing"
       ? `.route[data-cell="${partial.cell}"]`
-      : partial.action === "dot"
-        ? `[data-action="dot"][data-dot="${partial.dot}"]`
-        : partial.action === "function"
-          ? `[data-action="function"][data-name="${partial.name}"]`
-          : `[data-action="${partial.action}"]`;
+      : partial.action === "function"
+        ? `[data-action="function"][data-name="${partial.name}"]`
+        : `[data-action="${partial.action}"]`;
   flash(document.querySelector(selector));
   transport.sendAction(detail);
 }
@@ -394,17 +384,8 @@ function perform(partial, source) {
 function runBinding(binding, source) {
   if (!binding) return;
   if (chords.held() && binding.action === "space") return;
-  if (binding.action === "routing") {
-    if (!Number.isInteger(binding.cell) || binding.cell >= state.settings.cellCount) return;
-    perform({ action: "routing", cell: binding.cell }, source);
-    return;
-  }
   if (binding.action === "function") {
     perform({ action: "function", name: binding.name }, source);
-    return;
-  }
-  if (binding.action === "dot") {
-    perform({ action: "dot", dot: binding.dot, name: binding.name }, source);
     return;
   }
   perform({ action: binding.action }, source);
@@ -472,7 +453,7 @@ function renderChrome() {
   $("kbdFlag").hidden = !on;
   const help = $("keymapHelp");
   help.hidden = !on;
-  help.textContent = helpText(state.settings.keymap);
+  help.textContent = helpText();
   $("cellCount").value = String(state.settings.cellCount);
   $("renderMode").value = state.settings.renderMode;
   $("keymap").value = state.settings.keymap;
@@ -631,9 +612,7 @@ function render() {
 }
 
 function persist() {
-  state.bindings = bindingsFor(state.settings.keymap);
-  const payload = { ...state.settings, bindings: state.bindings };
-  transport.saveSettings(payload);
+  transport.saveSettings({ ...state.settings });
 }
 
 const transport = createTransport();
@@ -650,7 +629,6 @@ function createTransport() {
           /* réglages illisibles : on garde le défaut */
         }
         adoptSettings(stored);
-        state.bindings = bindingsFor(state.settings.keymap);
         const boot = readBootHash();
         if (boot) present(boot, "page", true, "démarrage");
         const announce = () => {
@@ -678,7 +656,6 @@ function createTransport() {
     async init() {
       const bag = await chromeApi.storage.local.get("settings");
       adoptSettings(bag.settings);
-      state.bindings = bindingsFor(state.settings.keymap);
       persist();
       state.tabId = await activeTabId();
       if (state.tabId != null) {
@@ -738,7 +715,6 @@ function createTransport() {
         state.origin = "vide";
         state.sourceLabel = "";
         state.fromHid = false;
-        state.lastDetail = null;
         render();
       });
       if (chromeApi.tabs.onUpdated) {
@@ -777,7 +753,7 @@ function readBootHash() {
 }
 
 function publicSettings() {
-  return { ...state.settings, bindings: state.bindings };
+  return { ...state.settings };
 }
 
 document.body.addEventListener("click", (event) => {

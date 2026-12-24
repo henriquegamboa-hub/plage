@@ -3,12 +3,11 @@
  * et relaie les messages entre la page et le side panel.
  */
 /* global chrome */
-import { bindingsFor, DEFAULT_SETTINGS } from "./braille-core.js";
+import { DEFAULT_SETTINGS } from "./braille-core.js";
 
 const memory = new Map();
 const pagePorts = new Map();
 const visTabs = new Set();
-let lastPageTabId = null;
 let lastVisTabId = null;
 
 function markVis(tabId, present) {
@@ -20,26 +19,6 @@ function markVis(tabId, present) {
     visTabs.delete(tabId);
     if (lastVisTabId === tabId) lastVisTabId = [...visTabs].at(-1) ?? null;
   }
-}
-
-function rememberPage(tabId) {
-  if (tabId == null) return;
-  lastPageTabId = tabId;
-  chrome.storage.session.set({ focusedTabId: tabId }).catch(() => {});
-}
-
-async function rememberedPage() {
-  if (lastPageTabId != null) return lastPageTabId;
-  try {
-    const bag = await chrome.storage.session.get("focusedTabId");
-    if (Number.isInteger(bag.focusedTabId)) {
-      lastPageTabId = bag.focusedTabId;
-      return lastPageTabId;
-    }
-  } catch {
-    /* storage.session indisponible */
-  }
-  return null;
 }
 
 function activeNormalTabId() {
@@ -83,9 +62,8 @@ async function resolveActionTab(requested) {
   return null;
 }
 
-function withBindings(settings) {
-  const base = { ...DEFAULT_SETTINGS, ...(settings || {}) };
-  return { ...base, bindings: bindingsFor(base.keymap || "azerty") };
+function withDefaults(settings) {
+  return { ...DEFAULT_SETTINGS, ...(settings || {}) };
 }
 
 async function putLast(tabId, data) {
@@ -119,7 +97,7 @@ function broadcastSettings(settings) {
 async function ensureDefaults() {
   const bag = await chrome.storage.local.get("settings");
   if (!bag.settings) {
-    await chrome.storage.local.set({ settings: withBindings(DEFAULT_SETTINGS) });
+    await chrome.storage.local.set({ settings: { ...DEFAULT_SETTINGS } });
   }
 }
 
@@ -166,7 +144,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     };
     if (tabId != null) {
       void putLast(tabId, row);
-      rememberPage(tabId);
     }
     chrome.runtime.sendMessage({ type: "display-update", ...row }).catch(() => {});
     return;
@@ -199,7 +176,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === "settings") {
-    const settings = withBindings(msg.settings);
+    const settings = withDefaults(msg.settings);
     chrome.storage.local.set({ settings });
     broadcastSettings(settings);
     return;
@@ -207,7 +184,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.type === "keyboard-off") {
     chrome.storage.local.get("settings", (bag) => {
-      const settings = withBindings({ ...(bag.settings || {}), keyboard: false });
+      const settings = withDefaults({ ...(bag.settings || {}), keyboard: false });
       chrome.storage.local.set({ settings });
       broadcastSettings(settings);
       chrome.runtime.sendMessage({ type: "keyboard-off" }).catch(() => {});
